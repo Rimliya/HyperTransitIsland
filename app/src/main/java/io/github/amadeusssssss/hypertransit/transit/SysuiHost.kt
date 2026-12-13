@@ -22,7 +22,25 @@ internal object SysuiHost {
     private const val TAG = "HTSysui: "
     private val registered = AtomicBoolean(false)
 
+    // The Amap worker cancels this capability on every stop. No global key interception.
+    @Volatile var metroStop: android.app.PendingIntent? = null
+
     fun install(cl: ClassLoader) {
+        runCatching {
+            val vc = Xp.findClass("com.android.systemui.volume.VolumeDialogControllerImpl\$VC", cl)
+            Xp.hookAll("ht.sysui.metro.volume", vc, "volumeChanged") { chain ->
+                val flags = chain.args.getOrNull(1) as? Int ?: 0
+                val stop = metroStop
+                val result = chain.proceed()
+                // AudioManager.FLAG_FROM_KEY also covers presses at the volume limit.
+                if (stop != null && flags and 0x1000 != 0) {
+                    if (metroStop === stop) metroStop = null
+                    runCatching { stop.send() }
+                }
+                result
+            }
+        }.onFailure { Xp.log(TAG + "volume key callback unavailable: $it") }
+
         val current = runCatching {
             Class.forName("android.app.ActivityThread")
                 .getMethod("currentApplication")

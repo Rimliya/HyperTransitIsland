@@ -108,6 +108,43 @@ class MetroReminderTest {
         assertEquals(2, alerts.size)
     }
 
+    @Test fun explicitSnoozeFiresOnceAtOneStopEvenWithRebounds() {
+        rules[MetroTarget.FINAL] = MetroRule(true, 2)
+        frame(2)
+        assertTrue(reminder.canSnooze)
+        reminder.snooze()
+        for (left in listOf(2, 3, 2, 1, 1, 2, 1)) frame(left)
+        assertEquals(listOf(2, 1), alerts.map { it.remaining })
+        assertEquals(false, reminder.canSnooze)
+    }
+
+    @Test fun ordinaryStopAndLateSnoozeDoNotRearm() {
+        rules[MetroTarget.FINAL] = MetroRule(true, 2)
+        frame(2)
+        frame(1)
+        assertEquals(false, reminder.canSnooze)
+        reminder.snooze()
+        frame(1)
+        assertEquals(1, alerts.size)
+    }
+
+    @Test fun snoozeDoesNotCarryIntoNextLegOrNewTrip() {
+        frame(2, types = "202")
+        reminder.snooze()
+        frame(0, types = "202", status = AmapTransitCard.ARRIVE_TRANSFER_STATION)
+        frame(1, types = "202")
+        frame(1, types = "202", at = 2)
+        assertEquals(listOf(MetroTarget.TRANSFER, MetroTarget.FINAL), alerts.map { it.target })
+        reminder.reset()
+        frame(2, types = "202")
+        assertTrue(reminder.canSnooze)
+        reminder.snooze()
+        reminder.reset()
+        frame(2, types = "202")
+        frame(1, types = "202")
+        assertEquals(4, alerts.size)
+    }
+
     @Test fun settingsRoundTripAndDefaultOff() {
         for (duration in AlertDuration.entries) {
             val rule = MetroRule(true, 2, vibrationDuration = duration, soundDuration = AlertDuration.SHORT,

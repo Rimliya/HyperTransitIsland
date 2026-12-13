@@ -676,7 +676,7 @@ private fun TransitSettingsScreen(
                         BasicComponent(title = "高德实时导航", summary = when {
                             metroRules.isEmpty() -> "请先连接 LSPosed 模块服务"
                             !enabled -> "请先开启上方的超级岛功能"
-                            else -> "请允许高德后台运行、通知和锁屏显示。响铃使用闹钟音量，点击提醒通知即可停止。"
+                            else -> "允许高德后台运行、通知和锁屏显示。按音量键或点击通知、展开岛的停止按钮可停止提醒。提前两站时可展开通知选择剩一站再提醒。"
                         })
                         if (enabled) metroRules.forEach { (target, rule) ->
                             SwitchPreference(title = target.title, checked = rule.enabled,

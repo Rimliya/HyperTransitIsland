@@ -82,6 +82,10 @@ internal object RideCodeExit {
             Xp.hookAll("sysui.ride_exit.notification", Xp.findClass(NOTIF_COLLECTION, cl), "postNotification") { chain ->
                 val out = chain.proceed()
                 val sbn = chain.args.firstOrNull { it is StatusBarNotification } as? StatusBarNotification
+                if (sbn?.packageName == TransitContract.PKG_AMAP && sbn.tag == MetroOutput.CHANNEL &&
+                    sbn.notification.channelId == MetroOutput.CHANNEL) {
+                    SysuiHost.metroStop = sbn.notification.contentIntent
+                }
                 if (sbn?.packageName == MI_CARD) {
                     val text = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)
                     val fare = text?.let { FARE.matchEntire(it) }

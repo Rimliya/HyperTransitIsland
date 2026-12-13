@@ -130,12 +130,14 @@ internal object AmapTransitShare {
     // ------------------------------------------------------------------ the trip's state
 
     private val reminder = MetroReminder()
-    private val output by lazy { MetroOutput(worker) }
+    private val output by lazy { MetroOutput(worker, reminder::snooze) }
+    val metroStop get() = output.dismiss
     private val metroRules = mutableMapOf<MetroTarget, MetroRule>()
     private var synthetic = false
 
     fun configureMetro(target: MetroTarget, rule: MetroRule) {
         worker.post {
+            reminder.cancelSnooze()
             metroRules[target] = rule
             output.stop()
         }
@@ -633,6 +635,7 @@ internal object AmapTransitShare {
         if (realProgress && navigating && !simulating && !synthetic && enabled) {
             runCatching {
                 reminder.update(entity, !AmapMockLocation.allowMock, metroRules, output::stop, output::play)
+                if (!reminder.canSnooze) output.removeSnooze()
             }.onFailure { Xp.w(TAG + "metro reminder: $it") }
         }
         // The last ride's 到站, with nothing after it: the end card follows (FinalDestCardManager).
@@ -1034,7 +1037,10 @@ internal object AmapTransitShare {
         worker.post {
             if (on == enabled) return@post
             enabled = on
-            if (!on) output.stop()
+            if (!on) {
+                reminder.cancelSnooze()
+                output.stop()
+            }
             Xp.log(TAG + "switch " + (if (on) "on" else "off"))
             val ctx = AmapHost.context() ?: return@post
             if (!on) show(ctx, null)

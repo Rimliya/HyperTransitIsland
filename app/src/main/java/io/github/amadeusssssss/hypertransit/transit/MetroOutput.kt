@@ -12,6 +12,9 @@ import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Handler
+import android.widget.RemoteViews
+import io.github.amadeusssssss.hypertransit.BuildConfig
+import io.github.amadeusssssss.hypertransit.R
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -20,10 +23,31 @@ import io.github.amadeusssssss.hypertransit.Tone
 import io.github.amadeusssssss.hypertransit.Xp
 
 /** Runs in the navigating Amap process, using its notification and vibration permissions. */
-internal class MetroOutput(private val worker: Handler) {
-    private val channel = "ht_metro_alert"
+internal class MetroOutput(private val worker: Handler, private val snooze: () -> Unit) {
+    companion object {
+        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        const val CHANNEL = "ht_metro_alert"
+    }
+    private val channel = CHANNEL
     private val action = "io.github.amadeusssssss.hypertransit.STOP_METRO"
-    private var registered = false
+    private var generation = 0
+    var dismiss: PendingIntent? = null
+        private set
+    private var later: PendingIntent? = null
+    private var current: MetroAlert? = null
+    private val controls = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!posted) return
+            if (intent.action == action) {
+                if (intent.getIntExtra("generation", -1) != generation) return
+                if (intent.getBooleanExtra("later", false)) {
+                    if (later == null) return
+                    snooze()
+                }
+            } else if (intent.action != VOLUME_CHANGED) return
+            stop()
+        }
+    }
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var posted = false
@@ -47,6 +71,45 @@ internal class MetroOutput(private val worker: Handler) {
         endVibration.run()
         runCatching { AmapHost.context()?.getSystemService(NotificationManager::class.java)?.cancel(channel, 1) }
         posted = false
+        runCatching { AmapHost.context()?.unregisterReceiver(controls) }
+        dismiss?.cancel()
+        later?.cancel()
+        dismiss = null
+        later = null
+        current = null
+        AmapTransitShare.resend()
+    }
+
+    fun removeSnooze() {
+        val alert = current ?: return
+        if (later == null) return
+        later?.cancel()
+        later = null
+        current = alert.copy(remaining = 1)
+        AmapHost.context()?.let { postControls(it, current!!) }
+    }
+
+    private fun postControls(ctx: Context, alert: MetroAlert) {
+        val stop = requireNotNull(dismiss)
+        val title = alert.target.title + " · 还有 ${alert.remaining} 站"
+        val station = alert.station.ifBlank { "请准备下车" }
+        val builder = Notification.Builder(ctx, channel)
+            .setSmallIcon(ctx.applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText("$station · 点击停止提醒")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(stop).setDeleteIntent(stop)
+            .addAction(Notification.Action.Builder(null, "停止提醒", stop).build())
+            .setOngoing(true)
+        later?.let { builder.addAction(Notification.Action.Builder(null, "剩 1 站再提醒", it).build()) }
+        val row = RemoteViews(BuildConfig.APPLICATION_ID, R.layout.metro_alert).apply {
+            setTextViewText(R.id.metro_summary, "$title\n$station")
+            setOnClickPendingIntent(R.id.metro_stop, stop)
+        }
+        builder.setCustomContentView(row).setStyle(Notification.DecoratedCustomViewStyle())
+        ctx.getSystemService(NotificationManager::class.java)?.notify(channel, 1, builder.build())
     }
 
     fun play(alert: MetroAlert) {
@@ -61,25 +124,22 @@ internal class MetroOutput(private val worker: Handler) {
                 enableVibration(false)
             })
             if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) return
-            if (!registered) {
-                ctx.registerReceiver(object : BroadcastReceiver() {
-                    override fun onReceive(context: Context, intent: Intent) = stop()
-                }, IntentFilter(action), null, worker, Context.RECEIVER_NOT_EXPORTED)
-                registered = true
+            generation++
+            fun control(defer: Boolean): PendingIntent {
+                val intent = Intent(action).setPackage(ctx.packageName)
+                    .putExtra("generation", generation).putExtra("later", defer)
+                return PendingIntent.getBroadcast(ctx, if (defer) 1 else 0, intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
             }
-            val dismiss = PendingIntent.getBroadcast(ctx, 0, Intent(action).setPackage(ctx.packageName),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val notification = Notification.Builder(ctx, channel)
-                .setSmallIcon(ctx.applicationInfo.icon)
-                .setContentTitle(alert.target.title + " · 还有 ${alert.remaining} 站")
-                .setContentText(alert.station.ifBlank { "请准备下车" } + " · 点击停止提醒")
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setContentIntent(dismiss).setDeleteIntent(dismiss)
-                .addAction(Notification.Action.Builder(null, "停止提醒", dismiss).build())
-                .setOngoing(true).build()
-            manager.notify(channel, 1, notification)
+            dismiss = control(false)
+            if (alert.remaining == 2) later = control(true)
+            current = alert
+            // Some HyperOS versions only report a system volume change, without a key callback.
+            ctx.registerReceiver(controls, IntentFilter(action).apply { addAction(VOLUME_CHANGED) },
+                null, worker, Context.RECEIVER_NOT_EXPORTED)
             posted = true
+            postControls(ctx, alert)
+            AmapTransitShare.resend()
             val rule = alert.rule
             if (rule.sound) runCatching {
                 val type = when (rule.tone) {
@@ -112,6 +172,6 @@ internal class MetroOutput(private val worker: Handler) {
             schedule.soundMs?.let { worker.postDelayed(endSound, it) }
             schedule.vibrationMs?.let { worker.postDelayed(endVibration, it) }
             schedule.notificationMs?.let { worker.postDelayed(timeout, it) }
-        }.onFailure { Xp.w("Metro alert: $it") }
+        }.onFailure { stop(); Xp.w("Metro alert: $it") }
     }
 }

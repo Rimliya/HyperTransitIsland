@@ -434,14 +434,16 @@ internal object AmapTransitIsland {
             false
         }
         // Build the v6 Super Island presentation model when applicable (walk/waiting/riding/transfer/arrival).
+        val stop = AmapTransitShare.metroStop
         val model = runCatching {
             AmapTransitFocus.modelOf(trip, c, cruisePill = cruisePill, transferArriving = transferArriving)
+                ?.let { if (stop == null) it else it.copy(actionButton = "停止提醒") }
         }.getOrNull()
         // A new milestone floats once and may alert; the same one reposted stays quiet.
         val milestone = c.status + "|" + c.kind != lastStatus
         // Visual-state fingerprint dedup: skip redundant Bitmap draws & Binder IPC on GPS jitter.
-        val fp = model?.fingerprint()
-            ?: "${c.kind}|${c.status}|$title|$content|$lineRow|${c.progress}|${trip.current?.remain}"
+        val fp = (model?.fingerprint()
+            ?: "${c.kind}|${c.status}|$title|$content|$lineRow|${c.progress}|${trip.current?.remain}") + "|" + stop?.hashCode()
         if (posted && !milestone && fp == lastFingerprint) return
         lastStatus = c.status + "|" + c.kind
         lastFingerprint = fp
@@ -537,13 +539,13 @@ internal object AmapTransitIsland {
             extras.putString("miui.focus.param.custom", param.toString())
         }
         extras.putBundle("miui.focus.pics", pics)
-        val buttonLabel = model?.actionButton?.ifEmpty { c.button } ?: c.button
+        val buttonLabel = if (stop != null) "停止提醒" else model?.actionButton?.ifEmpty { c.button } ?: c.button
         val walkPress = if (buttonLabel.isNotEmpty()) {
             val launch = (ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: Intent()
                 .setPackage(ctx.packageName))
                 .putExtra(EXTRA_WALK, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val press = PendingIntent.getActivity(ctx, ID + 1, launch,
+            val press = stop ?: PendingIntent.getActivity(ctx, ID + 1, launch,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             extras.putBundle("miui.focus.actions", Bundle().apply {
                 putParcelable(ACTION_WALK_KEY, Notification.Action.Builder(main, buttonLabel, press).build())
@@ -651,7 +653,7 @@ internal object AmapTransitIsland {
                 .put("content", content)
                 .put("subContent", lineRow))
             .put("picInfo", JSONObject().put("type", 1).put("pic", PIC))
-        val btn = model?.actionButton?.ifEmpty { c.button } ?: c.button
+        val btn = if (AmapTransitShare.metroStop != null) "停止提醒" else model?.actionButton?.ifEmpty { c.button } ?: c.button
         if (btn.isNotEmpty()) {
             // ColorOS's cardButtonText on cardButtonBgColor rgba(255,255,255,0.1); type 2 is the
             // template's button that is its title on a plate.

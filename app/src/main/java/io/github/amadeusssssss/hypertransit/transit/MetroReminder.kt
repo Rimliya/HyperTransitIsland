@@ -12,9 +12,26 @@ internal class MetroReminder {
     private data class Node(val leg: Int, val line: String, val target: MetroTarget)
     private val fired = mutableMapOf<Node, String>()
     private var active: Node? = null
+    private var snoozed: Node? = null
+    var canSnooze = false
+        private set
+
+    fun snooze() {
+        if (canSnooze) {
+            snoozed = active
+            canSnooze = false
+        }
+    }
+
+    fun cancelSnooze() {
+        snoozed = null
+        canSnooze = false
+    }
+
     private var route: List<String>? = null
 
     fun reset() {
+        cancelSnooze()
         fired.clear()
         active = null
         route = null
@@ -46,6 +63,7 @@ internal class MetroReminder {
         if (!real || at == null || !riding || entity.optBoolean("offRoute") ||
             !AmapTransitCard.subway(leg?.optString("transportType")) || remaining <= 0) {
             if (active != null) stop()
+            cancelSnooze()
             active = null
             return
         }
@@ -55,9 +73,13 @@ internal class MetroReminder {
         if (active != null && (active != node ||
                 (!previous.isNullOrBlank() && station.isNotBlank() && station != previous))) {
             stop()
+            cancelSnooze()
             active = null
         }
-        if (previous != null) {
+        if (remaining == 1) canSnooze = false
+        val repeat = snoozed == node && remaining == 1
+        if (repeat) snoozed = null
+        if (previous != null && !repeat) {
             // Late plan enrichment must not replay an already acknowledged alert.
             if (previous.isBlank() && station.isNotBlank()) fired[node] = station
             if (station.isBlank() || previous.isBlank() || station == previous) return
@@ -65,9 +87,11 @@ internal class MetroReminder {
         }
         val rule = rules[target] ?: return
         if (rule.enabled && remaining <= rule.lead) {
-            fired[node] = station
             active = node
-            play(MetroAlert(target, station, remaining, rule))
+            canSnooze = remaining == 2
+            val name = station.ifBlank { previous.orEmpty() }
+            fired[node] = name
+            play(MetroAlert(target, name, remaining, rule))
         }
     }
 }
