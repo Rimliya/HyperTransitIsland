@@ -1,6 +1,9 @@
 package io.github.amadeusssssss.hypertransit.transit
 
-import io.github.amadeusssssss.hypertransit.AlertMode
+import io.github.amadeusssssss.hypertransit.AlertDuration
+import io.github.amadeusssssss.hypertransit.AlertSchedule
+import io.github.amadeusssssss.hypertransit.Pulse
+import io.github.amadeusssssss.hypertransit.Tone
 import io.github.amadeusssssss.hypertransit.MetroRule
 import io.github.amadeusssssss.hypertransit.MetroTarget
 import org.json.JSONArray
@@ -14,8 +17,8 @@ class MetroReminderTest {
     private val alerts = mutableListOf<MetroAlert>()
     private var stops = 0
     private val rules = mutableMapOf(
-        MetroTarget.FINAL to MetroRule(true, 1, AlertMode.SOUND, true),
-        MetroTarget.TRANSFER to MetroRule(true, 2, AlertMode.VIBRATE),
+        MetroTarget.FINAL to MetroRule(true, 1, vibrate = false, soundDuration = AlertDuration.CONTINUOUS),
+        MetroTarget.TRANSFER to MetroRule(true, 2, sound = false),
     )
 
     private fun frame(left: Int, station: String = "体育西路", types: String = "20", at: Int = 0,
@@ -41,7 +44,7 @@ class MetroReminderTest {
             }
         }
         assertEquals(listOf("体育西路", "龙归"), alerts.map { it.station })
-        assertTrue(alerts.all { it.remaining == 1 && it.rule.repeat })
+        assertTrue(alerts.all { it.remaining == 1 && it.rule.soundDuration == AlertDuration.CONTINUOUS })
         assertEquals(2, stops)
     }
 
@@ -50,7 +53,7 @@ class MetroReminderTest {
         frame(0, types = "202", status = AmapTransitCard.ARRIVE_TRANSFER_STATION)
         for (i in listOf(2, 1)) frame(i, types = "202", at = 2)
         assertEquals(listOf(2, 1), alerts.map { it.remaining })
-        assertEquals(listOf(AlertMode.VIBRATE, AlertMode.SOUND), alerts.map { it.rule.mode })
+        assertEquals(listOf(true to false, false to true), alerts.map { it.rule.vibrate to it.rule.sound })
         assertEquals(1, stops)
     }
 
@@ -106,10 +109,35 @@ class MetroReminderTest {
     }
 
     @Test fun settingsRoundTripAndDefaultOff() {
-        for (mode in AlertMode.entries) {
-            val rule = MetroRule(true, 2, mode, true)
+        for (duration in AlertDuration.entries) {
+            val rule = MetroRule(true, 2, vibrationDuration = duration, soundDuration = AlertDuration.SHORT,
+                pulse = Pulse.QUICK, strength = 50, tone = Tone.MESSAGE, volume = 25)
             assertEquals(rule, MetroRule.decode(rule.encode()))
         }
         assertEquals(false, MetroRule.decode(null).enabled)
+    }
+
+    @Test fun oldSettingsRetainChannelsAndSharedRepeat() {
+        assertEquals(MetroRule(true, 2, sound = false), MetroRule.decode("true,2,VIBRATE,false"))
+        val old = MetroRule.decode("true,1,SOUND,true")
+        assertTrue(!old.vibrate && old.sound && old.soundDuration == AlertDuration.CONTINUOUS)
+        val both = MetroRule.decode("true,2,BOTH,true")
+        assertTrue(both.vibrate && both.sound)
+        assertEquals(AlertSchedule(null, null, null), both.schedule())
+    }
+
+    @Test fun independentTimeoutsKeepStopActionUntilBothFinish() {
+        val rule = MetroRule(true, vibrationDuration = AlertDuration.LONG, soundDuration = AlertDuration.SHORT)
+        assertEquals(AlertSchedule(5000, 30000, 30000), rule.schedule())
+        assertEquals(AlertSchedule(null, 30000, null), rule.copy(soundDuration = AlertDuration.CONTINUOUS).schedule())
+        assertEquals(AlertSchedule(5000, null, null), rule.copy(vibrationDuration = AlertDuration.CONTINUOUS).schedule())
+    }
+
+    @Test fun disabledChannelsDoNotExtendNotification() {
+        val rule = MetroRule(true, vibrationDuration = AlertDuration.CONTINUOUS, vibrate = false)
+        assertEquals(AlertSchedule(10000, null, 10000), rule.schedule())
+        assertEquals(AlertSchedule(null, null, 10000), rule.copy(sound = false).schedule())
+        assertEquals(AlertSchedule(null, 5000, 5000), rule.copy(sound = false, vibrate = true,
+            vibrationDuration = AlertDuration.SHORT).schedule())
     }
 }

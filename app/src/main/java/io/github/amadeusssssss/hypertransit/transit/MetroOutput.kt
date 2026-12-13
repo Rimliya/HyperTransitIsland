@@ -15,7 +15,8 @@ import android.os.Handler
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
-import io.github.amadeusssssss.hypertransit.AlertMode
+import io.github.amadeusssssss.hypertransit.AlertDuration
+import io.github.amadeusssssss.hypertransit.Tone
 import io.github.amadeusssssss.hypertransit.Xp
 
 /** Runs in the navigating Amap process, using its notification and vibration permissions. */
@@ -28,13 +29,22 @@ internal class MetroOutput(private val worker: Handler) {
     private var posted = false
     private val timeout = Runnable { stop() }
 
+    private val endSound = Runnable {
+        runCatching { ringtone?.stop() }
+        ringtone = null
+    }
+    private val endVibration = Runnable {
+        runCatching { vibrator?.cancel() }
+        vibrator = null
+    }
+
     fun stop() {
         if (!posted) return
         worker.removeCallbacks(timeout)
-        runCatching { ringtone?.stop() }
-        ringtone = null
-        runCatching { vibrator?.cancel() }
-        vibrator = null
+        worker.removeCallbacks(endSound)
+        worker.removeCallbacks(endVibration)
+        endSound.run()
+        endVibration.run()
         runCatching { AmapHost.context()?.getSystemService(NotificationManager::class.java)?.cancel(channel, 1) }
         posted = false
     }
@@ -70,20 +80,38 @@ internal class MetroOutput(private val worker: Handler) {
                 .setOngoing(true).build()
             manager.notify(channel, 1, notification)
             posted = true
-            if (!alert.rule.repeat) worker.postDelayed(timeout, 10_000)
-            if (alert.rule.mode != AlertMode.VIBRATE) runCatching {
-                ringtone = RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            val rule = alert.rule
+            if (rule.sound) runCatching {
+                val type = when (rule.tone) {
+                    Tone.ALARM -> RingtoneManager.TYPE_ALARM
+                    Tone.CALL -> RingtoneManager.TYPE_RINGTONE
+                    Tone.MESSAGE -> RingtoneManager.TYPE_NOTIFICATION
+                }
+                ringtone = RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(type))
                 ringtone?.apply {
                     audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-                    isLooping = alert.rule.repeat
+                    volume = rule.volume / 100f
+                    isLooping = rule.soundDuration != AlertDuration.ONCE
                     play()
                 }
             }.onFailure { Xp.w("Metro ringtone: $it") }
-            if (alert.rule.mode != AlertMode.SOUND) {
-                vibrator = ctx.getSystemService(Vibrator::class.java)
-                vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400, 600, 1200),
-                    if (alert.rule.repeat) 0 else -1), VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
-            }
+            if (rule.vibrate) runCatching {
+                val device = requireNotNull(ctx.getSystemService(Vibrator::class.java))
+                val timings = rule.pulse.timings
+                val repeat = if (rule.vibrationDuration == AlertDuration.ONCE) -1 else 0
+                val effect = if (device.hasAmplitudeControl()) {
+                    val levels = IntArray(timings.size) { if (it % 2 == 0) 0 else 255 * rule.strength / 100 }
+                    VibrationEffect.createWaveform(timings, levels, repeat)
+                } else {
+                    VibrationEffect.createWaveform(timings, repeat)
+                }
+                device.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+                vibrator = device
+            }.onFailure { Xp.w("Metro vibration: $it") }
+            val schedule = rule.schedule()
+            schedule.soundMs?.let { worker.postDelayed(endSound, it) }
+            schedule.vibrationMs?.let { worker.postDelayed(endVibration, it) }
+            schedule.notificationMs?.let { worker.postDelayed(timeout, it) }
         }.onFailure { Xp.w("Metro alert: $it") }
     }
 }

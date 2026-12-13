@@ -684,14 +684,7 @@ private fun TransitSettingsScreen(
                             if (rule.enabled) {
                                 BasicComponent(title = "提前 ${rule.lead} 站", summary = "点击切换 1 站或 2 站",
                                     onClick = { onMetroChange(target, rule.copy(lead = 3 - rule.lead)) })
-                                BasicComponent(title = "提醒方式", summary = rule.mode.label + " · 点击切换",
-                                    onClick = {
-                                        val modes = AlertMode.entries
-                                        onMetroChange(target, rule.copy(mode = modes[(rule.mode.ordinal + 1) % modes.size]))
-                                    })
-                                SwitchPreference(title = "持续提醒", summary = "开启后持续至手动停止或离开当前乘车段",
-                                    checked = rule.repeat,
-                                    onCheckedChange = { onMetroChange(target, rule.copy(repeat = it)) })
+                                MetroChannels(rule) { onMetroChange(target, it) }
                             }
                         }
                     }
@@ -1022,5 +1015,38 @@ private fun RestartGlyph(color: Color) {
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )
+    }
+}
+
+private inline fun <reified T : Enum<T>> T.next(): T {
+    val values = enumValues<T>()
+    return values[(ordinal + 1) % values.size]
+}
+
+@Composable
+private fun MetroChannels(rule: MetroRule, change: (MetroRule) -> Unit) {
+    SwitchPreference(title = "振动", checked = rule.vibrate,
+        onCheckedChange = { change(rule.copy(vibrate = it)) })
+    if (rule.vibrate) {
+        BasicComponent(title = "振动时长", summary = rule.vibrationDuration.label,
+            onClick = { change(rule.copy(vibrationDuration = rule.vibrationDuration.next())) })
+        BasicComponent(title = "振动节奏", summary = rule.pulse.label,
+            onClick = { change(rule.copy(pulse = rule.pulse.next())) })
+        BasicComponent(title = "振动强度", summary = "${rule.strength}% · 取决于设备支持",
+            onClick = { change(rule.copy(strength = rule.strength % 100 + 25)) })
+    }
+    SwitchPreference(title = "响铃", checked = rule.sound,
+        onCheckedChange = { change(rule.copy(sound = it)) })
+    if (rule.sound) {
+        BasicComponent(title = "响铃时长", summary = rule.soundDuration.label +
+            if (rule.soundDuration == AlertDuration.ONCE) " · 最多 10 秒" else "",
+            onClick = { change(rule.copy(soundDuration = rule.soundDuration.next())) })
+        BasicComponent(title = "铃声", summary = rule.tone.label,
+            onClick = { change(rule.copy(tone = rule.tone.next())) })
+        BasicComponent(title = "响铃音量", summary = "系统闹钟音量的 ${rule.volume}%",
+            onClick = { change(rule.copy(volume = rule.volume % 100 + 25)) })
+    }
+    if (!rule.sound && !rule.vibrate) {
+        BasicComponent(title = "仅显示提醒通知")
     }
 }
