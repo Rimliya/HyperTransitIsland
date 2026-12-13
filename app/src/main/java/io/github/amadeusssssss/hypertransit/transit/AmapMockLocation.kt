@@ -131,6 +131,7 @@ internal object AmapMockLocation {
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
             extras = Bundle().apply { putInt("satellites", 12) }
         }
+        if (activeLoc == null) AmapTransitShare.markSynthetic()
         allowMock = true
         activeLoc = loc
 

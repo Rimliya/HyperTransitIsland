@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
     private var restartMessage by mutableStateOf("")
 
     private var enabled by mutableStateOf(true)
+    private var metroRules by mutableStateOf<Map<MetroTarget, MetroRule>>(emptyMap())
     private var waitCountdown by mutableStateOf(false)
     private var takeoverHmc by mutableStateOf(true)
     private var mockLocDebug by mutableStateOf(false)
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
                 val prefs = runCatching { svc.getRemotePreferences(TransitContract.PREFS_NAME) }.getOrNull()
                 remotePrefs = prefs
                 if (prefs != null) {
+                    metroRules = MetroTarget.entries.associateWith { it.read(prefs) }
                     enabled = prefs.getBoolean(TransitContract.KEY_ENABLED, true)
                     waitCountdown = prefs.getBoolean(TransitContract.KEY_WAIT_COUNTDOWN, false)
                     takeoverHmc = prefs.getBoolean(TransitContract.KEY_TAKEOVER_HMC, true)
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 service = null
                 remotePrefs = null
+                metroRules = emptyMap()
                 apiVersion = 0
             }
         }
@@ -232,6 +235,17 @@ class MainActivity : ComponentActivity() {
                     restartMessage = restartMessage,
                     restarting = restarting,
                     enabled = enabled,
+                    metroRules = metroRules,
+                    onMetroChange = { target, rule ->
+                        remotePrefs?.let { prefs ->
+                            metroRules = metroRules + (target to rule)
+                            prefs.edit().putString(target.key, rule.encode()).apply()
+                            val intent = Intent(TransitContract.ACTION_AMAP_PROBE)
+                                .setPackage(TransitContract.PKG_AMAP).putExtra(target.key, rule.encode())
+                            val options = android.app.BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+                            sendBroadcast(intent, null, options.toBundle())
+                        }
+                    },
                     waitCountdown = waitCountdown,
                     takeoverHmc = takeoverHmc,
                     mockLocDebug = mockLocDebug,
@@ -407,6 +421,8 @@ private fun TransitSettingsScreen(
     restartMessage: String,
     restarting: Boolean,
     enabled: Boolean,
+    metroRules: Map<MetroTarget, MetroRule>,
+    onMetroChange: (MetroTarget, MetroRule) -> Unit,
     waitCountdown: Boolean,
     takeoverHmc: Boolean,
     mockLocDebug: Boolean,
@@ -648,6 +664,35 @@ private fun TransitSettingsScreen(
                                 checked = waitCountdown,
                                 onCheckedChange = onToggleWaitCountdown,
                             )
+                        }
+                    }
+                }
+            }
+
+            item(key = "metro") {
+                SmallTitle(text = "地铁下车提醒")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        BasicComponent(title = "高德实时导航", summary = when {
+                            metroRules.isEmpty() -> "请先连接 LSPosed 模块服务"
+                            !enabled -> "请先开启上方的超级岛功能"
+                            else -> "请允许高德后台运行、通知和锁屏显示。响铃使用闹钟音量，点击提醒通知即可停止。"
+                        })
+                        if (enabled) metroRules.forEach { (target, rule) ->
+                            SwitchPreference(title = target.title, checked = rule.enabled,
+                                onCheckedChange = { onMetroChange(target, rule.copy(enabled = it)) })
+                            if (rule.enabled) {
+                                BasicComponent(title = "提前 ${rule.lead} 站", summary = "点击切换 1 站或 2 站",
+                                    onClick = { onMetroChange(target, rule.copy(lead = 3 - rule.lead)) })
+                                BasicComponent(title = "提醒方式", summary = rule.mode.label + " · 点击切换",
+                                    onClick = {
+                                        val modes = AlertMode.entries
+                                        onMetroChange(target, rule.copy(mode = modes[(rule.mode.ordinal + 1) % modes.size]))
+                                    })
+                                SwitchPreference(title = "持续提醒", summary = "开启后持续至手动停止或离开当前乘车段",
+                                    checked = rule.repeat,
+                                    onCheckedChange = { onMetroChange(target, rule.copy(repeat = it)) })
+                            }
                         }
                     }
                 }

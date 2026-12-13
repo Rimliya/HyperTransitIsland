@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import io.github.amadeusssssss.hypertransit.BuildConfig
+import io.github.amadeusssssss.hypertransit.MetroTarget
+import io.github.amadeusssssss.hypertransit.MetroRule
 import io.github.amadeusssssss.hypertransit.TransitContract
 import io.github.amadeusssssss.hypertransit.Xp
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,6 +84,7 @@ internal object AmapHost {
     private fun applyInitialPrefs() {
         val prefs = Xp.prefs() ?: return
         runCatching {
+            MetroTarget.entries.forEach { AmapTransitShare.configureMetro(it, it.read(prefs)) }
             val enabled = prefs.getBoolean(TransitContract.KEY_ENABLED, true)
             val waitCountdown = prefs.getBoolean(TransitContract.KEY_WAIT_COUNTDOWN, false)
             val takeoverHmc = prefs.getBoolean(TransitContract.KEY_TAKEOVER_HMC, true)
@@ -105,6 +108,11 @@ internal object AmapHost {
         }
         if (i.hasExtra(TransitContract.KEY_MOCK_LOC_DEBUG)) {
             AmapMockLocation.setDebugEnabled(i.getBooleanExtra(TransitContract.KEY_MOCK_LOC_DEBUG, false))
+        }
+        if (receiver.sentFromPackage == BuildConfig.APPLICATION_ID) {
+            MetroTarget.entries.forEach { target ->
+                i.getStringExtra(target.key)?.let { AmapTransitShare.configureMetro(target, MetroRule.decode(it)) }
+            }
         }
         val op = i.getStringExtra("transit")
         val out = when (op) {
