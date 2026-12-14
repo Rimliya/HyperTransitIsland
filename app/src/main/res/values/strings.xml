@@ -58,4 +58,5 @@
     <string name="update_dialog_empty_notes">包含最新修复与优化，建议前往 GitHub 下载更新。</string>
     <string name="btn_update_later">稍后再说</string>
     <string name="btn_update_download">前往下载</string>
+    <string name="metro_stop">停止提醒</string>
 </resources>

@@ -1,0 +1,25 @@
+# HyperTransitIsland 独立增强版
+
+## 范围与交接
+
+目标是逐步实现本地智能地铁到站提醒。基线为 Amadeusssssss/HyperTransitIsland v0.1.3，开发起点为 61625b3。保留现有包名、LSPosed 作用域、高德导航、公交、步行、骑行、HMC 共存和 Miuix 风格。分支开发并通过 PR 合并，禁止直接修改 main。避免无关重构，不引入服务器、云数据库或 AI 服务。不要提交定位轨迹、原始导航日志、签名密钥或本机配置。
+
+- M0 维护构建、测试和调用链说明。
+- M1 仅依赖高德实时导航。换乘和最终下车分别选择阈值、方式及持续模式，默认关闭。
+- M2 以后再做高德辅助的基站与传感器自动标注。
+- M3 以后再做本地独立识别与双引擎对照。
+- M4 以后再做通勤学习和自动启动。不要在 M1 采集相关数据。
+
+## 运行链路
+
+1. Main.java 分派高德和 SystemUI。AmapHost 捕获高德主进程 Application，读 LSPosed RemotePreferences，接收设置变更。MainActivity 保存设置并用共享发送方身份的广播同步。SysuiHost 负责系统侧协作。
+2. AmapOppoBridge 使高德提供可穿戴通道数据。AmapTransitShare 在 worker 串行处理 103 导航开关及行程卡、113 的 24 方案和 25 实时进度、101 步行导航。方案浏览也会发 24，不能单独触发提醒。
+3. update 与 ride 按胶囊索引匹配当前段。AmapTransitMilestones.resolveRemain 综合文案、实时站数、站名和卡片计数。observe 与 rideStatus 区分候车、乘车和到站。AmapTransitEntity.build 标记当前段及后续公共交通换乘。
+4. MetroReminder 消费归一化实体，按乘车段去重。MetroOutput 在高德进程独立发布提醒通知，停止操作保留去重记录。换线、改下车站、退出、取消和结束需检查清理。演示、模拟、原始回放、模拟定位和定时刷新不得驱动真实输出。
+5. 原超级岛通过 tell → send → show → AmapTransitIsland.update → AmapTransitCard → AmapTransitFocus.modelOf → post 中的 NotificationManager.notify 发布。提醒不可依赖卡片重绘或取代原通知。
+
+## 验证
+
+云端 Bash 先执行 `source /workspace/hypertransit-env.sh`。JDK 21、Android SDK 37.2、Build Tools 36.0.0。在仓库根运行 `./gradlew testDebugUnitTest assembleDebug assembleRelease --max-workers=4`，核对 app/build/test-results/testDebugUnitTest 和 APK 签名。Actions 的 HyperTransitIsland-debug-apk 用于测试。未配置发布密钥时 Release 也使用调试签名。
+
+分别报告编译、自动化、真机结果。MetroReminderTest 使用构造数据。真机需验证双向直达、换乘、锁屏、停止、重规划、取消和模拟静默。检查高德通知权限、地铁下车提醒频道、闹钟音量、振动和省电限制。M1 依赖高德导航进程及数据连续性，进程重启后不保留内存去重状态。

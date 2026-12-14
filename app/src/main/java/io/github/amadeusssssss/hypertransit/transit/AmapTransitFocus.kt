@@ -749,8 +749,12 @@ internal object AmapTransitFocus {
         val track = buildTrack(trip, cur, atTransfer = false)
         val ridePillKind = if (isBus) PillIconKind.BUS else PillIconKind.METRO
 
+        // One stop remaining arms the reminder, but does not mean the train is approaching.
+        val showSoon = !AmapTransitCard.subway(cur.type) ||
+            (card.status != AmapTransitCard.ARRIVE_COMMON_STATION && cur.approaching)
+
         // Case A: 1 stop left before transfer
-        if (remain == 1 && next != null) {
+        if (showSoon && remain == 1 && next != null) {
             val nextBus = AmapTransitCard.bus(next.type)
             val nextColor = lineColor(next)
             val nextPillText = if (nextBus) shortLineChip(next.lineName, true) else next.lineName.trim()
@@ -815,7 +819,7 @@ internal object AmapTransitFocus {
         val clearlyEarly = totalStops >= 3 && trip.legPercent in 0.0..0.30
 
         // Case B: 1 stop left before final alighting (NEXT_DESTINATION or remain == 1 with no next ride)
-        if (!clearlyEarly && (remain == 1 || card.status == AmapTransitCard.NEXT_DESTINATION) && next == null) {
+        if (showSoon && !clearlyEarly && (remain == 1 || card.status == AmapTransitCard.NEXT_DESTINATION) && next == null) {
             val off = cur.offName.trim().ifEmpty { stopName }
             val exit = cleanExit(trip.exitName)
             val openDir = cur.openDirection.trim()

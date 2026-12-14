@@ -1,6 +1,8 @@
 package io.github.amadeusssssss.hypertransit.transit
 import io.github.amadeusssssss.hypertransit.Xp
 import android.os.Handler
+import io.github.amadeusssssss.hypertransit.MetroTarget
+import io.github.amadeusssssss.hypertransit.MetroRule
 import android.os.HandlerThread
 import android.os.SystemClock
 import org.json.JSONArray
@@ -127,6 +129,32 @@ internal object AmapTransitShare {
 
     // ------------------------------------------------------------------ the trip's state
 
+    private val reminder = MetroReminder()
+    private val output by lazy { MetroOutput(worker, reminder::snooze) }
+    val metroStop get() = output.dismiss
+    private val metroRules = mutableMapOf<MetroTarget, MetroRule>()
+    private var synthetic = false
+
+    fun configureMetro(target: MetroTarget, rule: MetroRule) {
+        worker.post {
+            reminder.cancelSnooze()
+            metroRules[target] = rule
+            output.stop()
+        }
+    }
+
+    fun markSynthetic() {
+        worker.post {
+            synthetic = true
+            output.stop()
+        }
+    }
+
+    private fun endAlerts() {
+        output.stop()
+        reminder.reset()
+    }
+
     private var tripId = ""
     /** Which leg, and which milestone of it. */
     private val milestones = AmapTransitMilestones()
@@ -214,7 +242,7 @@ internal object AmapTransitShare {
                         Ledger.record(name, biz, text, extra)
                         if (name == "sendMessage") {
                             if (text != null && (biz == RIDE_BIZ || biz == LIVE_BIZ)) {
-                                worker.post { if (!simulating) take(biz, text) }
+                                worker.post { if (!simulating) take(biz, text, real = true) }
                             } else if (text != null && biz == WALK_BIZ) {
                                 worker.post { if (!simulating) walkNavi(text) }
                             }
@@ -382,8 +410,9 @@ internal object AmapTransitShare {
     // ------------------------------------------------------------------ the channels
 
     /** One payload, from a channel or from the probe. */
-    private fun take(biz: Int, text: String) {
+    private fun take(biz: Int, text: String, real: Boolean = false) {
         try {
+            var progress = false
             val root = JSONObject(text)
             if (biz == RIDE_BIZ) {
                 val data = root.optJSONObject("cardData") ?: return
@@ -393,12 +422,14 @@ internal object AmapTransitShare {
                 }
                 val caps = data.optJSONArray("planData")
                 if (caps != null && caps.length() > 0) {
+                    if (real && !synthetic) reminder.plan(caps, output::stop)
                     capsules = caps
                     lastCaps = caps
                 }
                 // The first 103 message on startup only carries planData with an empty title;
                 // allow update() to run immediately once plan (datas:24) is also present.
                 if (data.optString("title").trim().isNotEmpty()) {
+                    progress = true
                     card = data
                     index(data)?.let { cardFor[it] = data }
                 } else if (capsules == null) {
@@ -415,6 +446,7 @@ internal object AmapTransitShare {
                             while (plans.size > 4) plans.removeLast()
                         }
                         RIDE_TYPE -> {
+                            progress = true
                             live = d
                             val rt = d.optJSONObject("realtime")
                             val stamp = rt?.optString("timestamp")?.trim().orEmpty()
@@ -427,7 +459,7 @@ internal object AmapTransitShare {
                     }
                 }
             }
-            update()
+            update(real && progress)
         } catch (t: Throwable) {
             Xp.w(TAG + "payload failed: $t " + t.stackTrace.take(3).joinToString(" | "))
         }
@@ -440,10 +472,10 @@ internal object AmapTransitShare {
     private fun channel(closed: Boolean) {
         if (!closed) {
             if (navigating) return
-            navigating = true
             newNavi()
             return
         }
+        endAlerts()
         navigating = false
         if (lastSent == null && capsules == null) return
         // GaoDePtDismissHandler.b: 高德 deleting the trip is not the end while the trip has arrived
@@ -459,11 +491,14 @@ internal object AmapTransitShare {
     private fun newNavi() {
         if (lastSent != null) dismissAll("new navigation")
         reset()
+        navigating = true
+        synthetic = AmapMockLocation.allowMock
         tripId = "gaode-pt-" + System.currentTimeMillis()
         Xp.log(TAG + "navigation started")
     }
 
     private fun reset() {
+        endAlerts()
         worker.removeCallbacks(dismiss)
         worker.removeCallbacks(tick)
         worker.removeCallbacks(countdownTick)
@@ -495,7 +530,7 @@ internal object AmapTransitShare {
      * What the trip is now, told on. Called for every payload and whenever something held runs
      * out; works out the leg, its milestone and what the island and the page get.
      */
-    private fun update() {
+    private fun update(realProgress: Boolean = false) {
         worker.removeCallbacks(tick)
         worker.removeCallbacks(countdownTick)
         if (finalShown) return // GaoDePt_Helper: after the end card, nothing more is taken
@@ -558,9 +593,7 @@ internal object AmapTransitShare {
             }
         } else {
             info = ride(at, caps, plan, legCard, now, rtElapsedMs)
-            val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
-            val tip = if (group != at) -1
-                else live?.optJSONObject("arriveRemind")?.optInt("tipType", -1) ?: -1
+            val tip = info.tipType
             // tipType 48: 高德 counting the leg as done (seen the moment a ride's card gave way).
             val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now, tip)
             status = step.status
@@ -597,6 +630,12 @@ internal object AmapTransitShare {
             if (plan == null) AmapTransitEntity.Fallback(ArrayList(milestones.seen), milestones.boardRemain)
             else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi,
             nextArrivals, groupDist, groupTime, altArrivals)
+        if (realProgress && navigating && !simulating && !synthetic && enabled) {
+            runCatching {
+                reminder.update(entity, !AmapMockLocation.allowMock, metroRules, output::stop, output::play)
+                if (!reminder.canSnooze) output.removeSnooze()
+            }.onFailure { Xp.w(TAG + "metro reminder: $it") }
+        }
         // The last ride's 到站, with nothing after it: the end card follows (FinalDestCardManager).
         if (status == AmapTransitCard.ARRIVE_LINE_DESTINATION && shown == n - 1 && finalAt == 0L) {
             finalOnExit = subway(caps, shown, plan)
@@ -664,25 +703,25 @@ internal object AmapTransitShare {
         if (liveCount >= 0 || validSaid > 0 || validNamed > 0) countLeg = at
         val believed = countLeg == at || total <= 0
         val pct = loc?.optDouble("persent", -1.0) ?: -1.0
+        val tip = where?.optInt("tipType", -1) ?: -1
         val remain = AmapTransitMilestones.resolveRemain(
-            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted,
+            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted, tip,
         )
         // Every count 高德 gives, and the one its stop name implies (named), once per change: the
         // island ran a stop ahead early in a subway ride (user, 10-13) - which count moved first.
-        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named" +
+        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named tip=$tip" +
             if (believed) "" else " (card not yet believed)"
         if (heard != lastHeard) {
             lastHeard = heard
             Xp.log(TAG + "ride $at/$total: $heard -> $remain")
         }
         milestones.observe(remain, total, cur, now)
-        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus, rtElapsedMs))
+        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus, rtElapsedMs), tip)
     }
 
     /**
      * The stops left from the stop [name] - the boarding stop or one of the plan's between -
      * as 高德 counts them (大学城南 3, 板桥 2, 员岗 1 on 10-05), or -1 when the plan has no such stop.
-     * Only logged.
      */
     private fun byName(seg: JSONObject?, name: String): Int {
         if (seg == null || name.isEmpty()) return -1
@@ -868,6 +907,7 @@ internal object AmapTransitShare {
 
     /** The trip has arrived: ColorOS's end card (ya.a), for 30 s, and nothing after it. */
     private fun showFinal(why: String) {
+        endAlerts()
         if (finalShown) return
         val caps = capsules ?: return
         worker.removeCallbacks(finalCard)
@@ -995,6 +1035,10 @@ internal object AmapTransitShare {
         worker.post {
             if (on == enabled) return@post
             enabled = on
+            if (!on) {
+                reminder.cancelSnooze()
+                output.stop()
+            }
             Xp.log(TAG + "switch " + (if (on) "on" else "off"))
             val ctx = AmapHost.context() ?: return@post
             if (!on) show(ctx, null)
@@ -1047,9 +1091,12 @@ internal object AmapTransitShare {
  *                  taken (RideCodeExit sends it, `--es why <what>`): a subway's 到站 ends
      */
     fun probe(what: String, json: String): String {
+        if (what in setOf("raw", "payload", "demo", "showcase", "sim", "begin")) {
+            markSynthetic()
+        }
         when (what) {
             "raw", "payload" -> worker.post { raw(json) }
-            "begin" -> worker.post { channel(false) }
+            "begin" -> worker.post { channel(false); synthetic = true }
             "stop" -> worker.post { channel(true) }
             "demo" -> worker.post { tell(DEMO_JSON, "demo") }
             "showcase" -> {
