@@ -175,6 +175,8 @@ final class AmapTransitCard {
         String lineText = "";
         /** Null when 高德 did not say, as the bean's Integer is. */
         Integer remain;
+        String currentStopName = "";
+        boolean approaching;
         boolean current;
         String onName = "";
         double onLat = Double.NaN;
@@ -216,6 +218,9 @@ final class AmapTransitCard {
             if (o.has("remainStations") && !o.isNull("remainStations")) {
                 l.remain = o.optInt("remainStations");
             }
+            l.currentStopName = trim(o.optString("currentStopName"));
+            // Older serialized cards (including the showcase) have no live approach flag.
+            l.approaching = o.optBoolean("approaching", true);
             l.current = o.optBoolean("isCurrent", false);
             l.walkLength = o.optString("walkingOrRideLength");
             l.walkDuration = o.optString("walkingOrRideDuration");
@@ -1210,7 +1215,10 @@ final class AmapTransitCard {
         List<Station> via = cur == null ? Collections.emptyList() : cur.via;
         int remain = cur == null || cur.remain == null ? 0 : cur.remain;
         if (NEXT_STATION.equals(status)) return d0(via, remain, on, off);
-        if (ARRIVE_COMMON_STATION.equals(status)) return X(via, remain, on, off);
+        if (ARRIVE_COMMON_STATION.equals(status)) {
+            if (cur != null && !blank(cur.currentStopName)) return cur.currentStopName;
+            return X(via, remain, on, off);
+        }
         if (ARRIVE_TRANSFER_STATION.equals(status)) return blank(off) ? X(via, remain, on, off) : off;
         if (ARRIVE_LINE_DESTINATION.equals(status)) return P(t, cur);
         if (!NEXT_DESTINATION.equals(status)) return blank(on) ? off : on;

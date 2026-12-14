@@ -593,9 +593,7 @@ internal object AmapTransitShare {
             }
         } else {
             info = ride(at, caps, plan, legCard, now, rtElapsedMs)
-            val group = live?.optJSONObject("locationData")?.optInt("groupIndex", -1) ?: -1
-            val tip = if (group != at) -1
-                else live?.optJSONObject("arriveRemind")?.optInt("tipType", -1) ?: -1
+            val tip = info.tipType
             // tipType 48: 高德 counting the leg as done (seen the moment a ride's card gave way).
             val step = milestones.rideStatus(info.remain, at == n - 1, tip == 48, plan != null, now, tip)
             status = step.status
@@ -705,25 +703,25 @@ internal object AmapTransitShare {
         if (liveCount >= 0 || validSaid > 0 || validNamed > 0) countLeg = at
         val believed = countLeg == at || total <= 0
         val pct = loc?.optDouble("persent", -1.0) ?: -1.0
+        val tip = where?.optInt("tipType", -1) ?: -1
         val remain = AmapTransitMilestones.resolveRemain(
-            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted,
+            bus, total, cardCount, liveCount, said, named, pct, believed, milestones.counted, tip,
         )
         // Every count 高德 gives, and the one its stop name implies (named), once per change: the
         // island ran a stop ahead early in a subway ride (user, 10-13) - which count moved first.
-        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named" +
+        val heard = "card=$cardCount live=$liveCount said=$said cur=$cur named=$named tip=$tip" +
             if (believed) "" else " (card not yet believed)"
         if (heard != lastHeard) {
             lastHeard = heard
             Xp.log(TAG + "ride $at/$total: $heard -> $remain")
         }
         milestones.observe(remain, total, cur, now)
-        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus, rtElapsedMs))
+        return AmapTransitEntity.Live(remain, pct, cur, arrivals(seg, bus, rtElapsedMs), tip)
     }
 
     /**
      * The stops left from the stop [name] - the boarding stop or one of the plan's between -
      * as 高德 counts them (大学城南 3, 板桥 2, 员岗 1 on 10-05), or -1 when the plan has no such stop.
-     * Only logged.
      */
     private fun byName(seg: JSONObject?, name: String): Int {
         if (seg == null || name.isEmpty()) return -1

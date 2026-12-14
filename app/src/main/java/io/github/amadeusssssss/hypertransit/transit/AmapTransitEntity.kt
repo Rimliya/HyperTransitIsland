@@ -41,6 +41,7 @@ internal object AmapTransitEntity {
         val curStop: String,
         /** The next arrivals at the boarding stop, ColorOS's GaoDePtRealtimeItem shape. */
         val arrivals: JSONArray,
+        val tipType: Int = -1,
     )
 
     /**
@@ -391,6 +392,13 @@ internal object AmapTransitEntity {
         val off = leg.getJSONObject("off_station")
         if (live != null) {
             leg.put("remainStations", live.remain)
+            if (AmapTransitCard.subway(leg.optString("transportType"))) {
+                // curStopName persists after departure. Only a dwell frame names the current stop.
+                leg.put("approaching", live.tipType == 8)
+                if (live.tipType == 4 && live.curStop.isNotBlank() && live.curStop != "我的位置") {
+                    leg.put("currentStopName", live.curStop)
+                }
+            }
             if (live.arrivals.length() > 0) on.put("waitInfo", JSONObject().put("realTime", live.arrivals))
         }
         if (leg.optString("lineDirection").isEmpty()) {

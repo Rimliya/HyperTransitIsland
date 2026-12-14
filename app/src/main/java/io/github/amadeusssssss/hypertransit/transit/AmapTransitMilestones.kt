@@ -173,9 +173,13 @@ internal class AmapTransitMilestones {
             pct: Double,
             believed: Boolean,
             alreadyCounted: Boolean,
+            tipType: Int = -1,
         ): Int {
             val validSaid = if (said > 0 && (total <= 0 || said <= total)) said else -1
             val validNamed = if (named > 0 && (total <= 0 || named <= total)) named else -1
+            // A matched intermediate stop during dwell outranks a lagging or premature count.
+            // Never apply the last stop name while cruising or approaching the destination.
+            if (!bus && tipType == 4 && validNamed in 1 until total) return validNamed
             val counted = if (believed) {
                 val ordered = if (bus) {
                     listOf(liveCount, validSaid, validNamed, cardCount)
