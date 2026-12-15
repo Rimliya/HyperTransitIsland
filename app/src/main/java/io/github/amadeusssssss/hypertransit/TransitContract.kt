@@ -11,6 +11,8 @@ object TransitContract {
     const val PKG_SYSUI = "com.android.systemui"
     const val PKG_HMC = "com.github.zyl6932.HyperMusicCover"
 
+    const val SAMPLE_REQUEST = "io.github.amadeusssssss.hypertransit.SAMPLE_REQUEST"
+    const val SAMPLE_HINT = "io.github.amadeusssssss.hypertransit.SAMPLE_HINT"
     const val ACTION_AMAP_PROBE = "io.github.amadeusssssss.hypertransit.AMAP_PROBE"
     const val ACTION_SYSUI_PROBE = "io.github.amadeusssssss.hypertransit.SYSUI_PROBE"
     const val ACTION_RIDE_EXIT = "io.github.amadeusssssss.hypertransit.RIDE_EXIT"

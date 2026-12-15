@@ -1,6 +1,7 @@
 package io.github.amadeusssssss.hypertransit.transit
 import io.github.amadeusssssss.hypertransit.Xp
 import android.os.Handler
+import io.github.amadeusssssss.hypertransit.MapHint
 import io.github.amadeusssssss.hypertransit.MetroTarget
 import io.github.amadeusssssss.hypertransit.MetroRule
 import android.os.HandlerThread
@@ -148,6 +149,10 @@ internal object AmapTransitShare {
             synthetic = true
             output.stop()
         }
+    }
+
+    private fun reportSample(hint: MapHint) {
+        if (navigating && !synthetic && !simulating && !AmapMockLocation.allowMock) SamplingBridge.send(hint)
     }
 
     private fun endAlerts() {
@@ -475,6 +480,7 @@ internal object AmapTransitShare {
             newNavi()
             return
         }
+        reportSample(MapHint("closed", "", "", -1))
         endAlerts()
         navigating = false
         if (lastSent == null && capsules == null) return
@@ -630,6 +636,16 @@ internal object AmapTransitShare {
             if (plan == null) AmapTransitEntity.Fallback(ArrayList(milestones.seen), milestones.boardRemain)
             else null, exit, if (nearby) "" else AmapTransitEntity.sentence(legCard), tripId, walkNavi,
             nextArrivals, groupDist, groupTime, altArrivals)
+        if (realProgress && info != null && !nearby && subway(caps, shown, plan) && !walking(caps, shown)) {
+            val off = entity.optJSONArray("naviInfo")?.optJSONObject(shown)
+                ?.optJSONObject("off_station")?.optString("stationName").orEmpty()
+            val phase = when (status) {
+                AmapTransitCard.ARRIVE_LINE_DESTINATION, AmapTransitCard.ARRIVE_TRANSFER_STATION -> "arrival"
+                AmapTransitCard.WAITING -> "waiting"
+                else -> info.tipType.toString()
+            }
+            reportSample(MapHint(phase, info.curStop, off, info.remain))
+        }
         if (realProgress && navigating && !simulating && !synthetic && enabled) {
             runCatching {
                 reminder.update(entity, !AmapMockLocation.allowMock, metroRules, output::stop, output::play)
@@ -913,6 +929,7 @@ internal object AmapTransitShare {
         worker.removeCallbacks(finalCard)
         worker.removeCallbacks(tick)
         worker.removeCallbacks(countdownTick)
+        reportSample(MapHint("finished", "", "", -1))
         finalShown = true
         val plan = plans.firstOrNull { AmapTransitEntity.fits(it, caps) }
         val last = caps.length() - 1

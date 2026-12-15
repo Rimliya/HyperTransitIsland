@@ -62,11 +62,15 @@ internal object AmapHost {
         if (!registered.compareAndSet(false, true)) return
         val filter = IntentFilter().apply {
             addAction(TransitContract.ACTION_AMAP_PROBE)
+            addAction(TransitContract.SAMPLE_REQUEST)
             addAction(TransitContract.ACTION_RIDE_EXIT)
         }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 when (i.action) {
+                    TransitContract.SAMPLE_REQUEST -> if (sentFromPackage == BuildConfig.APPLICATION_ID) {
+                        SamplingBridge.listen(i.getBooleanExtra("on", false))
+                    }
                     TransitContract.ACTION_RIDE_EXIT -> {
                         val why = i.getStringExtra("why") ?: "exit"
                         AmapTransitShare.probe("exited", why)

@@ -669,6 +669,8 @@ private fun TransitSettingsScreen(
                 }
             }
 
+            item(key = "sampling") { SamplingPanel() }
+
             item(key = "metro") {
                 SmallTitle(text = "地铁下车提醒")
                 Card(modifier = Modifier.fillMaxWidth()) {
