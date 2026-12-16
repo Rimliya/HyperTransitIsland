@@ -6,7 +6,7 @@
 
 - M0 维护构建、测试和调用链说明。
 - M1 仅依赖高德实时导航。换乘和最终下车分别选择阈值、方式及持续模式，默认关闭。
-- M2 以后再做高德辅助的基站与传感器自动标注。
+- M2 手动开启 SamplingService，分别绑定活动订阅请求 LTE、NR 并记录加速度。联通主采、移动辅采。电话权限可选，未授权时仅尝试默认数据卡。schema 2 区分 SIM 请求来源与实际小区运营商，保留 schema 1 读取能力。SamplingBridge 只传递高德参考事件。手动标注与高德上报分离，高德退出不停止采集。数据存于 noBackupFilesDir，禁止提交真实样本。SamplingCard 仅按人工标注进度显示待标记站。SamplingNotification 的超级岛、锁屏和普通通知共用同一前台通知及带会话和版本的操作。通知正文直达独立采集页。
 - M3 以后再做本地独立识别与双引擎对照。
 - M4 以后再做通勤学习和自动启动。不要在 M1 采集相关数据。
 
@@ -22,4 +22,4 @@
 
 云端 Bash 先执行 `source /workspace/hypertransit-env.sh`。JDK 21、Android SDK 37.2、Build Tools 36.0.0。在仓库根运行 `./gradlew testDebugUnitTest assembleDebug assembleRelease --max-workers=4`，核对 app/build/test-results/testDebugUnitTest 和 APK 签名。Actions 的 HyperTransitIsland-debug-apk 用于测试。未配置发布密钥时 Release 也使用调试签名。
 
-分别报告编译、自动化、真机结果。MetroReminderTest 使用构造数据。真机需验证双向直达、换乘、锁屏、停止、重规划、取消和模拟静默。检查高德通知权限、地铁下车提醒频道、闹钟音量、振动和省电限制。M1 依赖高德导航进程及数据连续性，进程重启后不保留内存去重状态。
+分别报告编译、自动化、真机结果。MetroReminderTest 使用构造数据。真机需验证双向直达、换乘、锁屏、停止、重规划、取消和模拟静默。采集需另测双卡匹配更新、单卡失败时另一路继续、模块的锁屏标记、撤销、与高德双岛共存以及导航结束后继续标记。检查高德通知权限、地铁下车提醒频道、闹钟音量、振动和省电限制。M1 依赖高德导航进程及数据连续性，进程重启后不保留内存去重状态。
