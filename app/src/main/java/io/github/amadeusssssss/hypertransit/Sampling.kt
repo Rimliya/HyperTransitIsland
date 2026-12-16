@@ -74,6 +74,8 @@ internal class SampleJournal(private val start: Long, private val write: (String
 
 internal fun journalSummary(lines: Sequence<String>): String {
     val labels = mutableListOf<String>()
+    class RadioCounts(var polls: Int = 0, var updates: Int = 0, var different: Int = 0)
+    val sources = linkedMapOf<String, RadioCounts>()
     var cells = 0
     var motion = 0
     var complete = false
@@ -93,7 +95,15 @@ internal fun journalSummary(lines: Sequence<String>): String {
                 labels.add("${ms / 1000} 秒 · ${event.optString("station")}\n$comparison")
             }
             "undo" -> labels.removeLastOrNull()
-            "cells" -> cells += event.optJSONArray("samples")?.length() ?: 0
+            "cells" -> {
+                cells += event.optJSONArray("samples")?.length() ?: 0
+                event.optJSONObject("source")?.let { source ->
+                    val counts = sources.getOrPut(source.optString("label")) { RadioCounts() }
+                    counts.polls++
+                    if (event.optBoolean("updated")) counts.updates++
+                    if (event.optString("result") in listOf("different", "mixed")) counts.different++
+                }
+            }
             "accel" -> motion += event.optJSONArray("samples")?.length() ?: 0
             "amap" -> {
                 val hint = MapHint.from(event)
@@ -107,6 +117,9 @@ internal fun journalSummary(lines: Sequence<String>): String {
     }
     val status = if (complete) "已结束" else "记录中断"
     val summary = mutableListOf("往$direction · $status · 基站 $cells 条 · 加速度 $motion 帧")
+    for ((label, counts) in sources) {
+        summary.add("$label · 匹配更新 ${counts.updates}/${counts.polls} 次 · 异网或混合 ${counts.different} 次")
+    }
     if (labels.isNotEmpty()) summary.add("手动确认")
     summary.addAll(labels)
     if (reports.isNotEmpty()) summary.add("高德参考记录")

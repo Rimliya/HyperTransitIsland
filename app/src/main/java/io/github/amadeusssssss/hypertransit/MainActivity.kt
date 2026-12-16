@@ -682,7 +682,7 @@ private fun TransitSettingsScreen(
                     Column {
                         val recording = SamplingService.session.value
                         ArrowPreference(title = SettingsPage.SAMPLING.title,
-                            summary = if (recording == null) "广州 3 号线 · 超级岛标站与本地记录"
+                            summary = if (recording == null) "广州 3 号线 · 双卡采集与超级岛标站"
                                 else "采集中 · ${SamplingCard(recording).title}",
                             onClick = { navigate(SettingsPage.SAMPLING) })
                         for (entry in listOf(SettingsPage.FINAL, SettingsPage.TRANSFER)) {

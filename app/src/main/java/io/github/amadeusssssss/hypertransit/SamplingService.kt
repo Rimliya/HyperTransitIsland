@@ -18,7 +18,7 @@ import java.util.UUID
 
 internal data class Recording(
     val id: String, val stations: List<String>, val next: Int = 0, val revision: Int = 0,
-    val radio: String = "等待基站", val motion: String = "等待加速度计",
+    val radios: List<Pair<String, String>> = emptyList(), val motion: String = "等待加速度计",
     val amap: String = "等待高德导航", val minutes: Int = 0,
 )
 
@@ -57,9 +57,8 @@ class SamplingService : Service(), SensorEventListener {
     private var acceleration = JSONArray()
     private var frames = 0
     private var active = false
-    private var lastRequest = -1L
+    private var phones = emptyList<SamplingPhone>()
     private var lastHint = -1L
-    private var lastResponse = -1L
     private val now get() = SystemClock.elapsedRealtime()
 
     override fun onBind(intent: Intent?) = null
@@ -107,7 +106,10 @@ class SamplingService : Service(), SensorEventListener {
         session.value = state
         active = true
         message.value = ""
-        journal.record(trip.start, JSONObject().put("type", "start").put("schema", 1)
+        phones = samplingPhones()
+        updateRadioStatus()
+        journal.record(trip.start, JSONObject().put("type", "start").put("schema", 2)
+            .put("sources", JSONArray(phones.map { it.stream.source.metadata() }))
             .put("wallMs", System.currentTimeMillis()).put("elapsedMs", trip.start)
             .put("stations", JSONArray(trip.stations)))
         lock = getSystemService(PowerManager::class.java)!!.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
@@ -182,56 +184,61 @@ class SamplingService : Service(), SensorEventListener {
 
     @SuppressLint("MissingPermission")
     private fun requestCells() {
-        if (lastRequest >= 0 && now - lastRequest < 3000) return
-        lastRequest = now
-        val manager = getSystemService(TelephonyManager::class.java)
-        val requestAt = lastRequest
-        main.postDelayed({
-            if (active && requestAt == lastRequest && lastResponse != requestAt) {
-                radio("基站更新超时，等待下次请求")
+        val at = now - trip.start
+        for (phone in phones) {
+            val stream = phone.stream
+            if (!stream.begin(at)) continue
+            fun complete(rows: JSONArray = JSONArray(), error: String? = null) {
+                if (!active) return
+                val received = now
+                val event = stream.complete(at, received - trip.start, rows, error) ?: return
+                journal.record(received, event)
+                updateRadioStatus()
             }
-        }, 4500)
-        runCatching {
-            requireNotNull(manager).requestCellInfoUpdate(mainExecutor, object : TelephonyManager.CellInfoCallback() {
-                override fun onCellInfo(cells: List<CellInfo>) {
-                    if (!active || requestAt < lastResponse) return
-                    lastResponse = requestAt
-                    var latestCell = -1L
-                    val rows = JSONArray()
-                    for (cell in cells) {
-                        val id = cell.cellIdentity
-                        val row = when (id) {
-                            is CellIdentityLte -> cellRow("LTE", id.ci.toLong(), id.tac, id.pci, id.earfcn).put("mcc", id.mccString).put("mnc", id.mncString)
-                            is CellIdentityNr -> cellRow("NR", id.nci, id.tac, id.pci, id.nrarfcn).put("mcc", id.mccString).put("mnc", id.mncString)
-                            else -> continue
+            val manager = phone.manager
+            if (manager == null) {
+                complete(error = "无法绑定该卡")
+                continue
+            }
+            main.postDelayed({ complete(error = "基站更新超时") }, 4500)
+            runCatching {
+                manager.requestCellInfoUpdate(mainExecutor, object : TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cells: List<CellInfo>) {
+                        if (!active) return
+                        val rows = JSONArray()
+                        for (cell in cells) {
+                            val id = cell.cellIdentity
+                            val row = when (id) {
+                                is CellIdentityLte -> cellRow("LTE", id.ci.toLong(), id.tac, id.pci, id.earfcn)
+                                    .put("mcc", id.mccString).put("mnc", id.mncString)
+                                is CellIdentityNr -> cellRow("NR", id.nci, id.tac, id.pci, id.nrarfcn)
+                                    .put("mcc", id.mccString).put("mnc", id.mncString)
+                                else -> continue
+                            }
+                            rows.put(row.put("ms", cell.timestampMillis - trip.start).put("registered", cell.isRegistered)
+                                .put("dbm", cell.cellSignalStrength.dbm))
                         }
-                        val time = cell.timestampMillis
-                        rows.put(row.put("ms", time - trip.start).put("registered", cell.isRegistered)
-                            .put("dbm", cell.cellSignalStrength.dbm))
-                        latestCell = maxOf(latestCell, time)
+                        complete(rows)
                     }
-                    journal.sample(now, "cells", rows)
-                    radio(if (rows.length() == 0) "暂无 LTE/NR" else
-                        "LTE/NR ${rows.length()} 条 · 样本距请求 ${(now - latestCell).coerceAtLeast(0) / 1000} 秒")
-                }
-                override fun onError(errorCode: Int, detail: Throwable?) {
-                    if (active && requestAt == lastRequest) {
-                        lastResponse = requestAt
-                        radio("基站请求失败 ($errorCode)")
+                    override fun onError(errorCode: Int, detail: Throwable?) {
+                        complete(error = "基站请求失败 ($errorCode)")
                     }
-                }
-            })
-        }.onFailure {
-            lastResponse = requestAt
-            radio("基站不可用，请检查定位权限")
+                })
+            }.onFailure { complete(error = "基站不可用，请检查权限") }
         }
     }
 
     private fun cellRow(network: String, id: Long, tac: Int, pci: Int, channel: Int) =
         JSONObject().put("network", network).put("id", id).put("tac", tac).put("pci", pci).put("channel", channel)
 
-    private fun radio(text: String) {
-        session.value = session.value?.copy(radio = text)
+    private fun updateRadioStatus() {
+        val lines = phones.map { it.stream.source.label to it.stream.status }.toMutableList()
+        if (phones.size < 2) lines.add("双卡采集未就绪" to when {
+            !canReadSims() -> "电话权限未开启，无法读取双卡。请授权后重新开始。"
+            phones.isEmpty() -> "未找到可用 SIM 卡，继续记录加速度与标站"
+            else -> "仅识别到一张卡，请检查双卡是否启用"
+        })
+        session.value = session.value?.copy(radios = lines)
     }
 
     private fun notifyProgress() {

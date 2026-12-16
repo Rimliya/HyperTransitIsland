@@ -42,20 +42,21 @@ internal fun SamplingPanel() {
         }.onFailure { message = "暂时无法启动，请在前台重试" }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
-    SmallTitle(text = "广州地铁 3 号线 · M2")
+    SmallTitle(text = "广州地铁 3 号线 · M2 双卡采集")
     Card(modifier = Modifier.fillMaxWidth()) {
         Column {
             val running = state
             if (running == null) {
                 SwitchPreference(title = if (reverse) "体育西路 → 龙归" else "龙归 → 体育西路",
                     summary = "切换方向", checked = reverse, onCheckedChange = { reverse = it })
-                BasicComponent(title = "开始本地采集", summary = "本机记录基站、加速度、高德报站和手动标记，最长 90 分钟。需要精确位置和通知权限，会增加耗电。锁屏可见站名，可直接确认或撤销。",
+                BasicComponent(title = "开始本地采集", summary = "联通为主、移动为辅。允许电话权限以识别双卡，不更改上网卡。需精确位置和通知权限。本机记录基站、加速度、高德报站及标记，最长 90 分钟。锁屏可见站名，会增加耗电。",
                     onClick = {
                         choose = false
                         history = false
-                        if (SamplingService.ready(ctx)) start()
+                        if (SamplingService.ready(ctx) && ctx.canReadSims()) start()
                         else permissions.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,
-                            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS))
+                            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.POST_NOTIFICATIONS,
+                            Manifest.permission.READ_PHONE_STATE))
                     })
                 if (message.isNotBlank()) BasicComponent(title = message, onClick = {
                     ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -69,7 +70,10 @@ internal fun SamplingPanel() {
                     choose = false
                 }
                 BasicComponent(title = "往 ${running.stations.last()} · 已采集 ${running.minutes} 分钟",
-                    summary = "${running.radio} · ${running.motion}\n高德参考：${running.amap}")
+                    summary = "${running.motion}\n高德参考：${running.amap}")
+                running.radios.forEach { (label, status) ->
+                    BasicComponent(title = label, summary = status)
+                }
                 val next = running.stations.getOrNull(running.next)
                 if (next != null) {
                     BasicComponent(title = "确认到达 $next", summary = "实际到站时长按超级岛或在锁屏通知点「确认到站」。待标记站名按线路顺序显示。",
