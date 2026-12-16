@@ -42,14 +42,14 @@ internal fun SamplingPanel() {
         }.onFailure { message = "暂时无法启动，请在前台重试" }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
-    SmallTitle(text = "地铁通勤采集 · M2")
+    SmallTitle(text = "广州地铁 3 号线 · M2")
     Card(modifier = Modifier.fillMaxWidth()) {
         Column {
             val running = state
             if (running == null) {
                 SwitchPreference(title = if (reverse) "体育西路 → 龙归" else "龙归 → 体育西路",
-                    summary = "广州地铁 3 号线 · 切换方向", checked = reverse, onCheckedChange = { reverse = it })
-                BasicComponent(title = "开始本地采集", summary = "仅本次记录基站、加速度、高德报站及手动标记。需精确位置及通知权限，锁屏继续、最长 90 分钟，可能增加耗电。不会自动纠正导航。",
+                    summary = "切换方向", checked = reverse, onCheckedChange = { reverse = it })
+                BasicComponent(title = "开始本地采集", summary = "本机记录基站、加速度、高德报站和手动标记，最长 90 分钟。需要精确位置和通知权限，会增加耗电。锁屏可见站名，可直接确认或撤销。",
                     onClick = {
                         choose = false
                         history = false
@@ -72,7 +72,7 @@ internal fun SamplingPanel() {
                     summary = "${running.radio} · ${running.motion}\n高德参考：${running.amap}")
                 val next = running.stations.getOrNull(running.next)
                 if (next != null) {
-                    BasicComponent(title = "确认到达 $next", summary = "按车内报站或站台标识确认，勿直接照抄高德。",
+                    BasicComponent(title = "确认到达 $next", summary = "实际到站时长按超级岛或在锁屏通知点「确认到站」。待标记站名按线路顺序显示。",
                         onClick = { send(SamplingService.MARK, running.next) })
                     BasicComponent(title = if (choose) "收起站点" else "中途上车或漏标？选择实际站点",
                         onClick = { choose = !choose })

@@ -1,4 +1,5 @@
 package io.github.amadeusssssss.hypertransit.transit;
+import io.github.amadeusssssss.hypertransit.BuildConfig;
 import io.github.amadeusssssss.hypertransit.Xp;
 import java.lang.reflect.Constructor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,7 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * So it is not the cross-package RemoteViews - that only explains `onInflateSuccess` - but
  * `canCustomFocus`, the cloud list of apps allowed a focus view of their own, which does not name
- * 高德. This answers it for that one package and leaves the list alone for everyone else.
+ * 高德. The module also posts its own sampling card so manual labels outlive navigation.
+ * These are the only two notification owners handled here.
  * `canPassXMSPermission` is answered too: it is the earlier door on the same path, and the one
  * that does not depend on which of the two questions a build asks first.
  *
@@ -114,7 +116,7 @@ public final class AmapFocus {
                     Xp.hookAll("sysui.amap_focus." + Xp.slug(name), cls, name, chain -> {
                         final java.util.List<Object> a = chain.getArgs();
                         final Object arg = a != null && !a.isEmpty() ? a.get(0) : null;
-                        if (AMAP.equals(arg)) {
+                        if (AMAP.equals(arg) || BuildConfig.APPLICATION_ID.equals(arg)) {
                             // Asked on every post of every 高德 notification (its walking island
                             // reposts each second), so said once rather than each time.
                             if (sAnswered.add(name + arg)) Xp.log(TAG + name + "(" + arg + ") -> true");

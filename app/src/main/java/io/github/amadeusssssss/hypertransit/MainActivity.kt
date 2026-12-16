@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,7 +76,11 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -85,7 +91,26 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
+private enum class SettingsPage(val title: String, val target: MetroTarget? = null) {
+    HOME(""), SAMPLING("地铁通勤采集"),
+    FINAL(MetroTarget.FINAL.title, MetroTarget.FINAL),
+    TRANSFER(MetroTarget.TRANSFER.title, MetroTarget.TRANSFER),
+    TOOLS("预览与调试"), ABOUT("关于与更新")
+}
+
 class MainActivity : ComponentActivity() {
+    private var page by mutableStateOf(SettingsPage.HOME)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OPEN_SAMPLING) page = SettingsPage.SAMPLING
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("settingsPage", page.name)
+        super.onSaveInstanceState(outState)
+    }
+
 
     private var service: XposedService? = null
     private var remotePrefs: SharedPreferences? = null
@@ -146,6 +171,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        page = SettingsPage.entries.find { it.name == savedInstanceState?.getString("settingsPage") }
+            ?: if (intent.action == OPEN_SAMPLING) SettingsPage.SAMPLING else SettingsPage.HOME
         enableEdgeToEdge()
         autoCheckUpdate = appPrefs.getBoolean(KEY_AUTO_CHECK_UPDATE, true)
         XposedServiceHelper.registerListener(listener)
@@ -227,6 +254,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 TransitSettingsScreen(
+                    page = page,
+                    navigate = { page = it },
                     apiVersion = apiVersion,
                     amapInstalled = amapInstalled,
                     hmcInstalled = hmcInstalled,
@@ -413,6 +442,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun TransitSettingsScreen(
+    page: SettingsPage,
+    navigate: (SettingsPage) -> Unit,
     apiVersion: Int,
     amapInstalled: Boolean,
     hmcInstalled: Boolean,
@@ -446,7 +477,11 @@ private fun TransitSettingsScreen(
     onToggleAutoCheckUpdate: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
+    val home = page == SettingsPage.HOME
+    val homeList = rememberLazyListState()
+    val listState = if (home) homeList else rememberLazyListState()
+    val scrollBehavior = androidx.compose.runtime.key(page) { MiuixScrollBehavior() }
+    BackHandler(enabled = !home) { navigate(SettingsPage.HOME) }
     var confirmRestart by remember { mutableStateOf(false) }
 
     if (confirmRestart) {
@@ -462,9 +497,15 @@ private fun TransitSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = stringResource(R.string.app_name),
+                title = if (home) stringResource(R.string.app_name) else page.title,
+                navigationIcon = {
+                    if (!home) IconButton(onClick = { navigate(SettingsPage.HOME) }) {
+                        Icon(MiuixIcons.Back, contentDescription = "返回", modifier = Modifier.size(24.dp))
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 actions = {
+                    if (!home) return@TopAppBar
                     IconButton(onClick = onRefresh) {
                         RefreshGlyph(color = MiuixTheme.colorScheme.onSurface)
                     }
@@ -479,6 +520,7 @@ private fun TransitSettingsScreen(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
@@ -489,8 +531,7 @@ private fun TransitSettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 1. HMC-style Bento Status Hero
-            item(key = "status_bento") {
+            if (home) item(key = "status_bento") {
                 val amapOk = amapPing.startsWith("ok|")
                 val sysuiOk = sysuiPing.startsWith("ok|")
                 val allReady = apiVersion > 0 && amapOk && sysuiOk
@@ -635,15 +676,34 @@ private fun TransitSettingsScreen(
                 }
             }
 
-            // 2. Custom v7 Super Island Hero Animation
-            item(key = "hero_anim") {
+            if (home) item(key = "commute") {
+                SmallTitle(text = "地铁通勤")
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    TransitHeroAnimation()
+                    Column {
+                        val recording = SamplingService.session.value
+                        ArrowPreference(title = SettingsPage.SAMPLING.title,
+                            summary = if (recording == null) "广州 3 号线 · 超级岛标站与本地记录"
+                                else "采集中 · ${SamplingCard(recording).title}",
+                            onClick = { navigate(SettingsPage.SAMPLING) })
+                        for (entry in listOf(SettingsPage.FINAL, SettingsPage.TRANSFER)) {
+                            val rule = metroRules[entry.target]
+                            ArrowPreference(title = entry.title, summary = when {
+                                rule == null -> "等待连接 LSPosed"
+                                !enabled -> "需开启出行超级岛"
+                                !rule.enabled -> "已关闭"
+                                else -> "提前 ${rule.lead} 站 · " + when {
+                                    rule.vibrate && rule.sound -> "振动和响铃"
+                                    rule.vibrate -> "仅振动"
+                                    rule.sound -> "仅响铃"
+                                    else -> "仅通知"
+                                }
+                            }, onClick = { navigate(entry) })
+                        }
+                    }
                 }
             }
 
-            // 3. Core Features with smooth FoldUnder collapse
-            item(key = "core") {
+            if (home) item(key = "core") {
                 SmallTitle(text = stringResource(R.string.section_core))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -669,32 +729,52 @@ private fun TransitSettingsScreen(
                 }
             }
 
-            item(key = "sampling") { SamplingPanel() }
-
-            item(key = "metro") {
-                SmallTitle(text = "地铁下车提醒")
+            if (home) item(key = "more") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
-                        BasicComponent(title = "高德实时导航", summary = when {
-                            metroRules.isEmpty() -> "请先连接 LSPosed 模块服务"
-                            !enabled -> "请先开启上方的超级岛功能"
-                            else -> "允许高德后台运行、通知和锁屏显示。按音量键或点击通知、展开岛的停止按钮可停止提醒。提前两站时可展开通知选择剩一站再提醒。"
-                        })
-                        if (enabled) metroRules.forEach { (target, rule) ->
-                            SwitchPreference(title = target.title, checked = rule.enabled,
-                                onCheckedChange = { onMetroChange(target, rule.copy(enabled = it)) })
-                            if (rule.enabled) {
-                                BasicComponent(title = "提前 ${rule.lead} 站", summary = "点击切换 1 站或 2 站",
-                                    onClick = { onMetroChange(target, rule.copy(lead = 3 - rule.lead)) })
-                                MetroChannels(rule) { onMetroChange(target, it) }
-                            }
-                        }
+                        ArrowPreference(title = SettingsPage.TOOLS.title,
+                            summary = if (showcaseIndex >= 0) "演示中 · $showcaseLabel"
+                                else if (mockLocDebug) "模拟定位调试已开启" else "场景演示、调试与兼容性",
+                            onClick = { navigate(SettingsPage.TOOLS) })
+                        ArrowPreference(title = SettingsPage.ABOUT.title,
+                            summary = "v${BuildConfig.VERSION_NAME}", onClick = { navigate(SettingsPage.ABOUT) })
                     }
                 }
             }
 
-            // 4. HMC Coexistence (prominent when installed, compact note otherwise)
-            item(key = "coexist") {
+            if (page == SettingsPage.SAMPLING) item(key = "sampling") { SamplingPanel() }
+
+            val target = page.target
+            if (target != null) item(key = target.key) {
+                val rule = metroRules[target]
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        when {
+                            rule == null -> BasicComponent(title = "请先连接 LSPosed 模块服务")
+                            !enabled -> BasicComponent(title = "请先在首页开启出行超级岛")
+                            else -> {
+                                SwitchPreference(title = "开启${target.title}", checked = rule.enabled,
+                                    onCheckedChange = { onMetroChange(target, rule.copy(enabled = it)) })
+                                if (rule.enabled) BasicComponent(title = "提前 ${rule.lead} 站",
+                                    summary = "点击切换 1 站或 2 站",
+                                    onClick = { onMetroChange(target, rule.copy(lead = 3 - rule.lead)) })
+                            }
+                        }
+                    }
+                }
+                if (enabled && rule != null && rule.enabled) {
+                    MetroChannels(rule) { onMetroChange(target, it) }
+                    SmallTitle(text = "允许高德后台运行、通知和锁屏显示。按音量键或点击通知、展开岛的停止按钮可停止提醒。提前两站时可展开通知选择剩一站再提醒。")
+                }
+            }
+
+            if (page == SettingsPage.TOOLS) item(key = "hero_anim") {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    TransitHeroAnimation()
+                }
+            }
+
+            if (page == SettingsPage.TOOLS) item(key = "coexist") {
                 SmallTitle(text = stringResource(R.string.section_coexist))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     if (hmcInstalled) {
@@ -713,8 +793,7 @@ private fun TransitSettingsScreen(
                 }
             }
 
-            // 5. 13-Step Showcase & Maintenance
-            item(key = "demo") {
+            if (page == SettingsPage.TOOLS) item(key = "demo") {
                 SmallTitle(text = stringResource(R.string.section_demo))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -794,8 +873,7 @@ private fun TransitSettingsScreen(
                 }
             }
 
-            // 6. About & Open-Source Credits
-            item(key = "about") {
+            if (page == SettingsPage.ABOUT) item(key = "about") {
                 SmallTitle(text = stringResource(R.string.section_about))
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column {
@@ -1027,28 +1105,38 @@ private inline fun <reified T : Enum<T>> T.next(): T {
 
 @Composable
 private fun MetroChannels(rule: MetroRule, change: (MetroRule) -> Unit) {
-    SwitchPreference(title = "振动", checked = rule.vibrate,
-        onCheckedChange = { change(rule.copy(vibrate = it)) })
-    if (rule.vibrate) {
-        BasicComponent(title = "振动时长", summary = rule.vibrationDuration.label,
-            onClick = { change(rule.copy(vibrationDuration = rule.vibrationDuration.next())) })
-        BasicComponent(title = "振动节奏", summary = rule.pulse.label,
-            onClick = { change(rule.copy(pulse = rule.pulse.next())) })
-        BasicComponent(title = "振动强度", summary = "${rule.strength}% · 取决于设备支持",
-            onClick = { change(rule.copy(strength = rule.strength % 100 + 25)) })
+    SmallTitle(text = "振动")
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SwitchPreference(title = "开启振动", checked = rule.vibrate,
+                onCheckedChange = { change(rule.copy(vibrate = it)) })
+            if (rule.vibrate) {
+                BasicComponent(title = "振动时长", summary = rule.vibrationDuration.label,
+                    onClick = { change(rule.copy(vibrationDuration = rule.vibrationDuration.next())) })
+                BasicComponent(title = "振动节奏", summary = rule.pulse.label,
+                    onClick = { change(rule.copy(pulse = rule.pulse.next())) })
+                BasicComponent(title = "振动强度", summary = "${rule.strength}% · 取决于设备支持",
+                    onClick = { change(rule.copy(strength = rule.strength % 100 + 25)) })
+            }
+        }
     }
-    SwitchPreference(title = "响铃", checked = rule.sound,
-        onCheckedChange = { change(rule.copy(sound = it)) })
-    if (rule.sound) {
-        BasicComponent(title = "响铃时长", summary = rule.soundDuration.label +
-            if (rule.soundDuration == AlertDuration.ONCE) " · 最多 10 秒" else "",
-            onClick = { change(rule.copy(soundDuration = rule.soundDuration.next())) })
-        BasicComponent(title = "铃声", summary = rule.tone.label,
-            onClick = { change(rule.copy(tone = rule.tone.next())) })
-        BasicComponent(title = "响铃音量", summary = "系统闹钟音量的 ${rule.volume}%",
-            onClick = { change(rule.copy(volume = rule.volume % 100 + 25)) })
+    SmallTitle(text = "响铃")
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            SwitchPreference(title = "开启响铃", checked = rule.sound,
+                onCheckedChange = { change(rule.copy(sound = it)) })
+            if (rule.sound) {
+                BasicComponent(title = "响铃时长", summary = rule.soundDuration.label +
+                    if (rule.soundDuration == AlertDuration.ONCE) " · 最多 10 秒" else "",
+                    onClick = { change(rule.copy(soundDuration = rule.soundDuration.next())) })
+                BasicComponent(title = "铃声", summary = rule.tone.label,
+                    onClick = { change(rule.copy(tone = rule.tone.next())) })
+                BasicComponent(title = "响铃音量", summary = "系统闹钟音量的 ${rule.volume}%",
+                    onClick = { change(rule.copy(volume = rule.volume % 100 + 25)) })
+            }
+        }
     }
     if (!rule.sound && !rule.vibrate) {
-        BasicComponent(title = "仅显示提醒通知")
+        SmallTitle(text = "仅显示提醒通知")
     }
 }

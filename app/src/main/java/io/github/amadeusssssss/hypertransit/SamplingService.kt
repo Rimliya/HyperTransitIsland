@@ -86,11 +86,15 @@ class SamplingService : Service(), SensorEventListener {
     @SuppressLint("MissingPermission")
     private fun begin(reverse: Boolean) {
         val nm = getSystemService(NotificationManager::class.java)!!
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "通勤采集与手动标站", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "通勤采集与手动标站", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        })
         check(ready(this))
         trip = SamplingTrip(reverse, now)
         val state = Recording(UUID.randomUUID().toString(), trip.stations)
-        startForeground(ID, notification(state), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        startForeground(ID, samplingNotification(CHANNEL, state), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         val file = File(sampleDir(), "${System.currentTimeMillis()}-${state.id}.jsonl")
         journal = SampleJournal(trip.start) { line ->
             io.post {
@@ -230,32 +234,9 @@ class SamplingService : Service(), SensorEventListener {
         session.value = session.value?.copy(radio = text)
     }
 
-    private fun notification(state: Recording): Notification {
-        fun button(action: String, label: String): Notification.Action {
-            val intent = command(this, action, state, state.next).setIdentifier(state.id)
-            val pending = PendingIntent.getService(this, state.revision, intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            return Notification.Action.Builder(null, label, pending).build()
-        }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        val next = state.stations.getOrNull(state.next)
-        val stop = button(STOP, "停止采集")
-        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("地铁采集中 · 往 ${state.stations.last()}")
-            .setContentText("上次标记：${trip.last ?: "无"} · 点击打开模块选站")
-            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .setDeleteIntent(stop.actionIntent)
-            .apply {
-                if (next != null) addAction(button(MARK, "到达$next"))
-                if (state.next > 0) addAction(button(UNDO, "撤销"))
-                addAction(stop)
-            }.build()
-    }
-
     private fun notifyProgress() {
         val state = session.value ?: return
-        if (ready(this)) getSystemService(NotificationManager::class.java)?.notify(ID, notification(state))
+        if (ready(this)) getSystemService(NotificationManager::class.java)?.notify(ID, samplingNotification(CHANNEL, state))
     }
 
     private fun finish(reason: String) {
