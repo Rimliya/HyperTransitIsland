@@ -48,7 +48,7 @@ internal data class MapHint(val state: String, val station: String, val target: 
 }
 
 // Append-only journal. Only the button events are ground truth, never Amap or the route order.
-internal class SampleJournal(private val start: Long, private val write: (String) -> Unit) {
+internal class SampleJournal(private val start: Long, private val write: (JSONObject) -> Unit) {
     private var hint: MapHint? = null
     private var hintTime = 0L
 
@@ -57,7 +57,7 @@ internal class SampleJournal(private val start: Long, private val write: (String
         if (event.optString("type") == "manual") {
             hint?.let { event.put("lastAmap", it.json()).put("hintAgeMs", now - hintTime) }
         }
-        write(event.toString())
+        write(event)
     }
 
     fun observe(now: Long, value: MapHint) {
@@ -74,6 +74,7 @@ internal class SampleJournal(private val start: Long, private val write: (String
 
 internal fun journalSummary(lines: Sequence<String>): String {
     val labels = mutableListOf<String>()
+    val comparison = StationComparison()
     class RadioCounts(var polls: Int = 0, var updates: Int = 0, var different: Int = 0)
     val sources = linkedMapOf<String, RadioCounts>()
     var cells = 0
@@ -83,6 +84,7 @@ internal fun journalSummary(lines: Sequence<String>): String {
     val reports = mutableListOf<String>()
     for (line in lines) {
         val event = runCatching { JSONObject(line) }.getOrNull() ?: continue
+        comparison.observe(event)
         val ms = event.optLong("ms")
         when (event.optString("type")) {
             "start" -> event.optJSONArray("stations")?.let { direction = it.optString(it.length() - 1) }
@@ -120,6 +122,7 @@ internal fun journalSummary(lines: Sequence<String>): String {
     for ((label, counts) in sources) {
         summary.add("$label · 匹配更新 ${counts.updates}/${counts.polls} 次 · 异网或混合 ${counts.different} 次")
     }
+    summary.addAll(comparison.lines())
     if (labels.isNotEmpty()) summary.add("手动确认")
     summary.addAll(labels)
     if (reports.isNotEmpty()) summary.add("高德参考记录")

@@ -99,7 +99,7 @@ class SamplingRadioTest {
     @Test fun reverseTripKeepsBothRadioStreamsSeparateFromLabelsAndAmap() {
         val trip = SamplingTrip(true, 1000)
         val lines = mutableListOf<String>()
-        val journal = SampleJournal(trip.start) { lines.add(it) }
+        val journal = SampleJournal(trip.start) { lines.add(it.toString()) }
         journal.record(1000, JSONObject().put("type", "start").put("schema", 2)
             .put("stations", JSONArray(trip.stations)))
         val streams = sources.map { RadioStream(it) }
