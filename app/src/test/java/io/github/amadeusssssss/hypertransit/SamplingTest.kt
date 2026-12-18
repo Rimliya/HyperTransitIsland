@@ -8,7 +8,7 @@ import org.junit.Test
 class SamplingTest {
     private val lines = mutableListOf<String>()
     private val trip = SamplingTrip(false, 1000L)
-    private val journal = SampleJournal(trip.start) { lines.add(it) }
+    private val journal = SampleJournal(trip.start) { lines.add(it.toString()) }
 
     @Test fun routeAndReverseHaveTheSameElevenStops() {
         val reverse = SamplingTrip(true, 0)

@@ -20,6 +20,7 @@ internal data class Recording(
     val id: String, val stations: List<String>, val next: Int = 0, val revision: Int = 0,
     val radios: List<Pair<String, String>> = emptyList(), val motion: String = "等待加速度计",
     val amap: String = "等待高德导航", val minutes: Int = 0,
+    val local: String = "等待匹配站点", val library: String = "正在读取历史行程",
 )
 
 internal fun Context.sampleDir() = File(noBackupFilesDir, "metro-samples")
@@ -95,11 +96,21 @@ class SamplingService : Service(), SensorEventListener {
         val state = Recording(UUID.randomUUID().toString(), trip.stations)
         startForeground(ID, samplingNotification(CHANNEL, state), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         val file = File(sampleDir(), "${System.currentTimeMillis()}-${state.id}.jsonl")
-        journal = SampleJournal(trip.start) { line ->
+        // File writes and inference use the same FIFO worker. The UI only receives state changes.
+        val recorder = ShadowRecorder(file, state.stations)
+        journal = SampleJournal(trip.start) { event ->
             io.post {
-                runCatching {
-                    file.parentFile!!.mkdirs()
-                    file.appendText(line + "\n")
+                runCatching { recorder.append(event) }.onSuccess { result ->
+                    if (result != null) main.post {
+                        val current = session.value
+                        if (active && current?.id == state.id) {
+                            session.value = when (result.optString("type")) {
+                                "localStart" -> current.copy(library = libraryDescription(result))
+                                "localError" -> current.copy(local = "对照暂停，采集继续", library = "")
+                                else -> current.copy(local = localDescription(result))
+                            }
+                        }
+                    }
                 }.onFailure { main.post { if (active) finish("写入失败，请检查可用存储空间") } }
             }
         }
@@ -108,7 +119,7 @@ class SamplingService : Service(), SensorEventListener {
         message.value = ""
         phones = samplingPhones()
         updateRadioStatus()
-        journal.record(trip.start, JSONObject().put("type", "start").put("schema", 2)
+        journal.record(trip.start, JSONObject().put("type", "start").put("schema", 3)
             .put("sources", JSONArray(phones.map { it.stream.source.metadata() }))
             .put("wallMs", System.currentTimeMillis()).put("elapsedMs", trip.start)
             .put("stations", JSONArray(trip.stations)))
@@ -126,7 +137,6 @@ class SamplingService : Service(), SensorEventListener {
         journal.record(now, event)
         session.value = session.value?.copy(next = trip.next, revision = trip.revision)
         notifyProgress()
-        requestCells()
     }
 
     private fun listen(on: Boolean) {
@@ -172,6 +182,7 @@ class SamplingService : Service(), SensorEventListener {
             }
             flushMotion()
             if (seconds % 20 == 0) runCatching { listen(true) }
+            // Live labels never trigger a poll or advance the local engine.
             if (seconds % 5 == 0) requestCells()
             val state = session.value ?: return
             session.value = state.copy(minutes = (elapsed / 60_000).toInt(),
