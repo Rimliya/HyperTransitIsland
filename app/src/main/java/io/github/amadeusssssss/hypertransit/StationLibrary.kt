@@ -3,6 +3,9 @@ package io.github.amadeusssssss.hypertransit
 import org.json.JSONObject
 import java.io.File
 
+// A 5 s poll may return the previous modem timestamp. Allow one missed refresh plus jitter.
+internal const val RADIO_GAP_MS = 12_000L
+
 internal data class StationCell(val plmn: String, val network: String, val tac: Int, val id: Long) {
     // An NR prefix is only a heuristic. Operators can allocate different gNB bit lengths.
     fun prefix() = if (network == "NR") copy(id = id ushr 8) else null
@@ -80,7 +83,7 @@ internal fun readStationHistory(lines: Sequence<String>): StationHistory {
             val near = samples.filter { it in (at - 40_000)..(at + 16_000) }.sorted()
             if (near.size < 3 || near.last() - near.first() < 7_000) continue
             if (near.first() !in (at - 17_000)..at || near.none { it in (at - 5000)..(at + 5000) }) continue
-            if (near.zipWithNext().any { (a, b) -> b - a > 9000 }) continue
+            if (near.zipWithNext().any { (a, b) -> b - a > RADIO_GAP_MS }) continue
             if (anchors.put(cell, name) != null) ambiguous.add(cell)
         }
     }

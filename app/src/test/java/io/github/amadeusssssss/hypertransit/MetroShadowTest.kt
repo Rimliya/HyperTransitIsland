@@ -138,6 +138,81 @@ class MetroShadowTest {
         assertEquals(200000L, results.single().getLong("ms"))
     }
 
+    @Test fun modemGapsUseTheSameLimitForHistoryAndLiveRuns() {
+        fun replay(gap: Long): Pair<String?, String?> {
+            val events = listOf(start(), cells(0, mobile), cells(5000, mobile, stamp = 0),
+                cells(10000, mobile), event("manual", 12000).put("station", route[1]),
+                cells(10000 + gap, mobile), event("end", 24000))
+            val local = engine(mobile to route[1])
+            val arrival = events.mapNotNull(local::accept).singleOrNull { it.optString("state") == "arrival" }
+            return readStationHistory(lines(events)).anchors[mobile] to arrival?.getString("station")
+        }
+        assertEquals(route[1] to route[1], replay(10030))
+        assertEquals(route[1] to route[1], replay(12000))
+        assertEquals(null to null, replay(12001))
+    }
+
+    private fun handoverEvents(at: Long = 120000): List<JSONObject> = buildList {
+        // One exact terminal fix, then a serving-cell change during a quiet-to-moving transition.
+        add(cells(at, next))
+        for (i in 1L..10) {
+            val ms = at + i * 1000
+            val batch = still(ms)
+            if (i >= 6) {
+                for (j in 0 until 10 step 2) batch.getJSONArray("samples").getJSONArray(j).put(3, 12.0)
+            }
+            add(batch)
+            when (i) {
+                5L -> add(cells(ms, unicom, 2))
+                8L -> add(cells(ms, next.copy(id = 40001)))
+                10L -> add(cells(ms, unicom, 2))
+            }
+        }
+    }
+
+    private fun terminalReplay(events: List<JSONObject>, previous: Int = 9): List<JSONObject> {
+        val local = engine(mobile to route[previous], next to route.last())
+        for (i in 0L..4) local.accept(cells(i * 5000, mobile))
+        return events.mapNotNull(local::accept).filter { it.optString("state") == "arrival" }
+    }
+
+    @Test fun terminalHandoverIsDistinctAndReportedOnlyOnce() {
+        val events = handoverEvents() + cells(131000, unicom, 2)
+        val arrival = terminalReplay(events).single()
+        assertEquals("terminalHandover", arrival.getString("basis"))
+        assertEquals("quietThenMoving", arrival.getString("motion"))
+        assertEquals(route.last(), arrival.getString("station"))
+        assertEquals(130000L, arrival.getLong("ms"))
+        val comparison = StationComparison()
+        comparison.observe(start())
+        comparison.observe(engine().accept(start())!!)
+        comparison.observe(arrival)
+        assertTrue(comparison.lines().first().startsWith("M3.1"))
+        assertTrue(comparison.lines().last().contains("换区估计"))
+    }
+
+    @Test fun handoverNeedsExactRecentFixPenultimateAndMotion() {
+        val events = handoverEvents()
+        assertTrue(terminalReplay(events, previous = 8).isEmpty())
+        assertTrue(terminalReplay(handoverEvents(80000)).isEmpty())
+        assertTrue(terminalReplay(listOf(cells(120000, next.copy(id = next.id + 1))) + events.drop(1)).isEmpty())
+        assertTrue(terminalReplay(listOf(cells(117000, next)) + events.drop(1)).isEmpty())
+        assertTrue(terminalReplay(events.map { if (it.getString("type") == "accel") still(it.getLong("ms")) else it }).isEmpty())
+        assertTrue(terminalReplay(events.filterNot { it.getString("type") == "accel" }).isEmpty())
+    }
+
+    @Test fun handoverRejectsCacheSameNetworkMissingSwitchAndConflicts() {
+        val events = handoverEvents()
+        assertTrue(terminalReplay(events.dropLast(1) + cells(130000, unicom, 2, stamp = 125000)).isEmpty())
+        assertTrue(terminalReplay(events.filterNot { it.getString("type") == "cells" && it.getLong("ms") == 128000L }).isEmpty())
+        assertTrue(terminalReplay(events.dropLast(1) + cells(130000, mobile) + events.last()).isEmpty())
+        val sameNetwork = events.map {
+            if (it.optJSONObject("source")?.optInt("slot") == 2)
+                cells(it.getLong("ms"), unicom.copy(plmn = next.plmn), 2) else it
+        }
+        assertTrue(terminalReplay(sameNetwork).isEmpty())
+    }
+
     @Test fun ambiguousCellsAreNotStationLabels() {
         val lib = StationLibrary(listOf(StationHistory(1, mapOf(mobile to route[0])),
             StationHistory(2, mapOf(mobile to route[1]))))

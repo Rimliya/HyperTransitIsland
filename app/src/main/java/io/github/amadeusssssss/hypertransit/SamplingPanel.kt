@@ -73,7 +73,7 @@ internal fun SamplingPanel() {
         }.onFailure { message = "暂时无法启动，请在前台重试" }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { start() }
-    SmallTitle(text = "广州地铁 3 号线 · M3 本地对照")
+    SmallTitle(text = "广州地铁 3 号线 · M3.1 本地对照")
     Card(modifier = Modifier.fillMaxWidth()) {
         Column {
             val running = state
@@ -127,7 +127,8 @@ internal fun SamplingPanel() {
                 }
                 if (running.next > 0) BasicComponent(title = "撤销上次标注 · ${running.stations[running.next - 1]}",
                     onClick = { send(SamplingService.UNDO) })
-                BasicComponent(title = "停止并保存", summary = "高德结束导航后仍会采集，到站请手动停止。",
+                BasicComponent(title = "停止并保存", summary = if (next == null) "建议终点标记后再采集 20～30 秒，然后手动停止。"
+                    else "高德结束导航后仍会采集，到站请手动停止。",
                     onClick = { send(SamplingService.STOP) })
             }
         }

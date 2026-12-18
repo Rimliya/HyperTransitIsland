@@ -8,7 +8,7 @@ internal fun localDescription(event: JSONObject): String {
     val name = event.optString("station")
     return when (event.optString("state")) {
         "candidate" -> "疑似接近 $name · 等待核对"
-        "arrival" -> "估计到站 · $name"
+        "arrival" -> if (event.optString("basis") == "terminalHandover") "终点换区估计 · $name" else "估计到站 · $name"
         "near" -> "仍在 $name 附近"
         "between" -> "区间中 · 上次识别 $name"
         "terminal" -> "已记录终点估计 · $name"
@@ -24,6 +24,8 @@ else "参考 ${event.optInt("trips")} 趟 · 覆盖 ${event.optInt("stations")} 
 
 // Compare after the trip so undo, missing labels and estimates later than taps are accounted for.
 internal class StationComparison {
+    private var version = "M3"
+    private var handover: String? = null
     private var library: String? = null
     private var route = emptyList<String>()
     private val manual = linkedMapOf<String, Long>()
@@ -37,11 +39,17 @@ internal class StationComparison {
             "start" -> event.optJSONArray("stations")?.let { names ->
                 route = List(names.length()) { names.optString(it) }
             }
-            "localStart" -> library = libraryDescription(event)
+            "localStart" -> {
+                if (event.optInt("version") == 2) version = "M3.1"
+                library = libraryDescription(event)
+            }
             "localError" -> library = "本地识别暂停，采集继续"
             "manual" -> manual[station] = ms
             "undo" -> manual.remove(station)
-            "local" -> if (event.optString("state") == "arrival") local.putIfAbsent(station, ms)
+            "local" -> if (event.optString("state") == "arrival") {
+                local.putIfAbsent(station, ms)
+                if (event.optString("basis") == "terminalHandover") handover = station
+            }
             "amap" -> when (event.optString("state")) {
                 "4" -> if (station != route.lastOrNull()) amap.putIfAbsent(station, ms)
                 "arrival", "finished" -> {
@@ -55,7 +63,7 @@ internal class StationComparison {
     fun lines(): List<String> {
         val info = library ?: return emptyList()
         return buildList {
-            add("M3 本地对照 · $info")
+            add("$version 本地对照 · $info")
             add("相对手动确认，高德取首次站名状态，终点取到达状态。— 表示无记录。")
             for (name in route) {
                 val mark = manual[name]
@@ -71,7 +79,8 @@ internal class StationComparison {
                     }
                 }
                 val label = if (mark == null) "$name（未标）" else name
-                add("$label · 本地${delta(local[name])} · 高德${delta(amap[name])}")
+                val source = if (name == handover) "本地（换区估计）" else "本地"
+                add("$label · $source${delta(local[name])} · 高德${delta(amap[name])}")
             }
         }
     }

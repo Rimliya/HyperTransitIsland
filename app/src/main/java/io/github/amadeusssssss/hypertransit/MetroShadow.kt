@@ -27,6 +27,13 @@ private class MotionWindow {
         while (windows.size > 12) windows.removeFirst()
     }
 
+    // Movement alone cannot identify a stop. Require quiet windows followed by fresh motion.
+    fun quietThenMoving(since: Long, now: Long): Boolean {
+        val recent = windows.filter { it.first in since..now }
+        if (recent.size < 6 || now - recent.last().first > 2_000) return false
+        return recent.dropLast(3).count { it.second } >= 3 && recent.takeLast(3).none { it.second }
+    }
+
     fun state(now: Long): String {
         val recent = windows.filter { now - it.first in 0..9000L }
         return when {
@@ -51,7 +58,7 @@ internal class MetroShadow(private val stations: List<String>, private val libra
     fun accept(event: JSONObject): JSONObject? {
         val ms = event.getLong("ms")
         when (event.getString("type")) {
-            "start" -> return JSONObject().put("type", "localStart").put("ms", ms).put("version", 1)
+            "start" -> return JSONObject().put("type", "localStart").put("ms", ms).put("version", 2)
                 .put("trips", library.tripCount).put("stations", library.stationCount)
             "accel" -> motion.add(event.getJSONArray("samples"))
             "cells" -> for ((cell, time) in registeredCells(event)) {
@@ -59,13 +66,13 @@ internal class MetroShadow(private val stations: List<String>, private val libra
                 val old = runs[signal]
                 if (old != null && time <= old.last) continue
                 lastRadio = maxOf(lastRadio, time)
-                runs[signal] = if (old == null || time - old.last > 9_000) Run(time, time, 1)
+                runs[signal] = if (old == null || time - old.last > RADIO_GAP_MS) Run(time, time, 1)
                     else Run(old.first, time, old.count + 1)
             }
             else -> return null
         }
         if (library.stationCount == 0) return null
-        runs.entries.removeAll { ms - it.value.last > 9_000 }
+        runs.entries.removeAll { ms - it.value.last > RADIO_GAP_MS }
         val last = stations.getOrNull(lastIndex).orEmpty()
         if (ms - lastRadio > 18_000) return change(ms, "lost", last)
         // Nearby sectors can share the destination prefix for minutes in the tunnel.
@@ -102,6 +109,7 @@ internal class MetroShadow(private val stations: List<String>, private val libra
         val evidence = when {
             dual -> "dual"
             exact.isNotEmpty() && movement == "quiet" -> "cellMotion"
+            index == stations.lastIndex && step == 1 && terminalHandover(ms) -> "terminalHandover"
             exact.any { it.value.last - it.value.first >= 18_000 } && index != stations.lastIndex -> "persistent"
             stable.any { it.value.last - it.value.first >= 13_000 } && movement == "quiet" &&
                 index != stations.lastIndex -> "prefixMotion"
@@ -109,14 +117,40 @@ internal class MetroShadow(private val stations: List<String>, private val libra
         }
         lastIndex = index
         lastArrival = ms
-        return change(ms, "arrival", name)?.put("basis", evidence)
+        val arrivalMotion = if (evidence == "terminalHandover") "quietThenMoving" else movement
+        return change(ms, "arrival", name, arrivalMotion)?.put("basis", evidence)
     }
 
-    private fun change(ms: Long, state: String, station: String): JSONObject? {
+    // A platform cell may disappear after a single update. Only the exact match names the stop.
+    // The same SIM must change cell and a different network must start a fresh, sustained run.
+    private fun terminalHandover(ms: Long): Boolean {
+        val terminal = stations.last()
+        if (runs.keys.any { signal ->
+                val station = library.exact(signal.cell) ?: library.similar(signal.cell)
+                station != null && station != terminal
+            }) return false
+
+        return runs.any { (anchor, hit) ->
+            val at = hit.last
+            if (anchor.slot <= 0 || library.exact(anchor.cell) != terminal ||
+                at - lastArrival < 90_000 || ms - at < 8_000 || !motion.quietThenMoving(at, ms)
+            ) return@any false
+
+            val fresh = runs.filterValues { it.first > at && ms - it.last <= 5_500 }
+            fresh.keys.any { it.slot == anchor.slot && it.cell.plmn == anchor.cell.plmn &&
+                it.cell.network == anchor.cell.network && it.cell.tac == anchor.cell.tac } &&
+                fresh.any { (signal, run) ->
+                    signal.slot > 0 && signal.slot != anchor.slot && signal.cell.plmn != anchor.cell.plmn &&
+                        run.count >= 2 && run.last - run.first >= 4_000
+                }
+        }
+    }
+
+    private fun change(ms: Long, state: String, station: String, movement: String? = null): JSONObject? {
         val next = state to station
         if (next == previous) return null
         previous = next
         return JSONObject().put("type", "local").put("state", state).put("station", station)
-            .put("ms", ms).put("motion", motion.state(ms))
+            .put("ms", ms).put("motion", movement ?: motion.state(ms))
     }
 }
